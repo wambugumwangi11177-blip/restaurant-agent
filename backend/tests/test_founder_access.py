@@ -74,3 +74,77 @@ def test_founder_can_resolve_problem(client, db_session):
     assert ok.status_code == 200
     db_session.refresh(row)
     assert row.resolved_at is not None
+
+
+def test_founder_cannot_change_stock_or_prices(client, db_session):
+    tenant, _, _restaurant = _tenant(db_session, "Eleven", "owner-w@eleven.leviii")
+    founder = _founder(db_session, tenant, "founder-w@leviii.ai")
+    headers = _auth(_token(founder))
+    issue = client.post(
+        "/api/v1/store/issue",
+        headers=headers,
+        json={"item_name": "Rice", "quantity": 1, "unit": "kg"},
+    )
+    cost = client.post(
+        "/api/v1/store/costs",
+        headers=headers,
+        json={"item_name": "Rice", "cost_per_unit": 99, "unit": "kg"},
+    )
+    assert issue.status_code == 403, issue.text
+    assert cost.status_code == 403, cost.text
+
+
+def test_founder_is_notified_of_a_new_problem(client, db_session):
+    tenant, _, restaurant = _tenant(db_session, "Eleven", "owner-n@eleven.leviii")
+    jack = _add_staff(db_session, tenant, restaurant, "jack-n@eleven.leviii", models.StaffRole.STOCKKEEPER)
+    founder = _founder(db_session, tenant, "founder-n@leviii.ai")
+    reported = client.post(
+        "/api/v1/client-errors",
+        headers=_auth(_token(jack)),
+        json={"kind": "script", "screen": "/store/stock", "message": "Scale readout froze."},
+    )
+    assert reported.status_code == 202, reported.text
+    notes = (
+        db_session.query(models.Notification)
+        .filter_by(user_id=founder.id, event_type="founder_problem")
+        .all()
+    )
+    assert len(notes) == 1
+    assert "Scale readout froze." in notes[0].body
+    assert f"/founder/{restaurant.id}" in (notes[0].url or "")
+    # Same problem again is not re-notified.
+    client.post(
+        "/api/v1/client-errors",
+        headers=_auth(_token(jack)),
+        json={"kind": "script", "screen": "/store/stock", "message": "Scale readout froze."},
+    )
+    assert (
+        db_session.query(models.Notification)
+        .filter_by(user_id=founder.id, event_type="founder_problem")
+        .count()
+        == 1
+    )
+
+
+def test_test_stack_can_provision_a_founder(client, db_session, monkeypatch):
+    monkeypatch.setenv("SEED_TEST_DATA", "1")
+    _, owner, _ = _tenant(db_session, "Eleven", "owner-tf@eleven.leviii")
+    res = client.post(
+        "/api/v1/test/founder",
+        headers=_auth(_token(owner)),
+        json={"email": "founder@leviii.test", "password": "FounderPass9"},
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["email"] == "founder@leviii.test" and body["is_founder"] is True
+    assert "password" not in body and "hashed" not in str(body)
+    login = client.post("/api/v1/auth/login", json={"email": "founder@leviii.test", "password": "FounderPass9"})
+    assert login.status_code == 200, login.text
+    me = client.get("/api/v1/auth/me", headers=_auth(login.json()["access_token"]))
+    assert me.status_code == 200 and me.json()["is_founder"] is True
+    denied = client.post(
+        "/api/v1/test/founder",
+        headers=_auth(_token(owner)),
+        json={"email": "owner@eleven.leviii", "password": "FounderPass9"},
+    )
+    assert denied.status_code == 400

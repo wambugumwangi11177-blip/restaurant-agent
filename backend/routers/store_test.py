@@ -215,3 +215,58 @@ async def seed_store_insight(
         row.actor_staff_role = body.actor
     db.commit()
     return {"id": row.id, "kind": "insight", "touches_money": row.touches_money}
+
+
+
+class FounderProvisionIn(StrictModel):
+    email: str = Field(min_length=6, max_length=200)
+    password: str = Field(min_length=8, max_length=200)
+
+
+@router.post("/founder")
+async def provision_test_founder(
+    body: FounderProvisionIn,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.get_current_user),
+    _: None = Depends(_require_test_stack),
+):
+    """Create or update a @leviii.test founder login on the test stack only.
+
+    The password is never returned or logged. Production leaves SEED_TEST_DATA unset.
+    """
+    if current_user.role not in (models.Role.ADMIN, models.Role.SUPERADMIN):
+        raise HTTPException(status_code=403, detail="Owner only.")
+    email = body.email.strip().lower()
+    if not email.endswith("@leviii.test"):
+        raise HTTPException(status_code=400, detail="Test founder emails must use @leviii.test.")
+    auth.require_strong_password(body.password)
+    tenant = db.query(models.Tenant).filter(models.Tenant.name == "LEVIII Platform").first()
+    if tenant is None:
+        tenant = models.Tenant(name="LEVIII Platform")
+        db.add(tenant)
+        db.flush()
+    user = db.query(models.User).filter(models.User.email == email).first()
+    created = user is None
+    if user is None:
+        user = models.User(
+            tenant_id=tenant.id,
+            email=email,
+            role=models.Role.SUPERADMIN,
+            is_active=True,
+            is_email_verified=True,
+            must_change_password=False,
+            password_reset_required=False,
+            token_version=0,
+        )
+        db.add(user)
+    user.hashed_password = auth.get_password_hash(body.password)
+    user.is_founder = True
+    user.is_active = True
+    user.must_change_password = False
+    user.password_reset_required = False
+    user.role = models.Role.SUPERADMIN
+    user.staff_role = None
+    user.tenant_id = tenant.id
+    user.token_version = (user.token_version or 0) + 1
+    db.commit()
+    return {"id": user.id, "email": user.email, "is_founder": True, "created": created}

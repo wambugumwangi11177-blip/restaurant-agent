@@ -65,44 +65,72 @@ def _tag_sent(db: Session, user_id: int, tag: str) -> bool:
     return any(tag in (r.body or "") for r in rows)
 
 
+_PHASES = {
+    "open": {
+        "title": "Confirm opening float",
+        "body": "Count the cash in the drawer and confirm the opening float.",
+        "escalation_title": "Opening float still missing",
+        "escalation_body": "The drawer opening count has not been confirmed today.",
+    },
+    "close": {
+        "title": "Count the drawer",
+        "body": "Count the cash in the drawer and confirm the closing count.",
+        "escalation_title": "Closing drawer count still missing",
+        "escalation_body": "The drawer closing count has not been confirmed today.",
+    },
+}
+
+
+def _remind_phase(db: Session, restaurant: models.Restaurant, phase: str, due_at: datetime, day, local_now: datetime) -> int:
+    if local_now < due_at or phase_done(db, restaurant.id, phase, day):
+        return 0
+    words = _PHASES[phase]
+    elapsed = int((local_now - due_at).total_seconds() // 60)
+    stage = max(s for s in _REPEAT_MINUTES if elapsed >= s)
+    tag = f"register_{phase}:{restaurant.id}:{day.isoformat()}:{stage}"
+    sent = 0
+    for user in _cash_staff(db, restaurant.tenant_id):
+        if _tag_sent(db, user.id, tag):
+            continue
+        notify_user(
+            db,
+            user.id,
+            title=words["title"],
+            body=f"{words['body']} [{tag}]",
+            url="/store/cash-close",
+            event_type="register_reminder",
+        )
+        sent += 1
+    if stage >= _REPEAT_MINUTES[-1]:
+        owners = _owners(db, restaurant.tenant_id)
+        otag = f"register_{phase}_escalation:{restaurant.id}:{day.isoformat()}"
+        if owners and not _tag_sent(db, owners[0].id, otag):
+            notify_users(
+                db,
+                [o.id for o in owners],
+                words["escalation_title"],
+                f"{words['escalation_body']} [{otag}]",
+                "register_reminder",
+                url="/eleven",
+            )
+            sent += 1
+    return sent
+
+
 def process_register_reminders(db: Session, restaurant_id: int) -> int:
+    from services.day_close_reminders import _parse_hhmm as parse_close
+
     restaurant = db.query(models.Restaurant).filter(models.Restaurant.id == restaurant_id).first()
     if restaurant is None:
         return 0
     local_now = datetime.now(NAIROBI)
     day = business_today()
     open_at = datetime.combine(day, _parse_hhmm(restaurant.register_open_reminder_time), tzinfo=NAIROBI)
-    sent = 0
-    if local_now >= open_at and not phase_done(db, restaurant_id, "open", day):
-        elapsed = int((local_now - open_at).total_seconds() // 60)
-        stage = max(s for s in _REPEAT_MINUTES if elapsed >= s)
-        tag = f"register_open:{restaurant_id}:{day.isoformat()}:{stage}"
-        for user in _cash_staff(db, restaurant.tenant_id):
-            if _tag_sent(db, user.id, tag):
-                continue
-            notify_user(
-                db,
-                user.id,
-                title="Confirm opening float",
-                body=f"Count the cash in the drawer and confirm the opening float. [{tag}]",
-                url="/store/cash-close",
-                event_type="register_reminder",
-            )
-            sent += 1
-        if stage >= 90:
-            owners = _owners(db, restaurant.tenant_id)
-            otag = f"register_open_escalation:{restaurant_id}:{day.isoformat()}"
-            if owners and not _tag_sent(db, owners[0].id, otag):
-                notify_users(
-                    db,
-                    [o.id for o in owners],
-                    "Opening float still missing",
-                    f"The drawer opening count has not been confirmed today. [{otag}]",
-                    "register_reminder",
-                    url="/eleven",
-                )
-                sent += 1
-    return sent
+    close_at = datetime.combine(day, parse_close(restaurant.day_close_reminder_time), tzinfo=NAIROBI)
+    return (
+        _remind_phase(db, restaurant, "open", open_at, day, local_now)
+        + _remind_phase(db, restaurant, "close", close_at, day, local_now)
+    )
 
 
 def process_all_register_reminders(db: Session) -> int:

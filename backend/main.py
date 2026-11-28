@@ -295,6 +295,14 @@ def _start_scheduler():
         )
 
         scheduler.add_job(
+            _run_insight_scan_job,
+            CronTrigger(minute=10),
+            id="insight_scan",
+            replace_existing=True,
+            misfire_grace_time=1800,
+        )
+
+        scheduler.add_job(
             _run_approval_reminders_job,
             IntervalTrigger(minutes=5),
             id="approval_reminders",
@@ -481,6 +489,23 @@ def _run_approval_reminders_job():
             db.close()
     except Exception as exc:
         logger.error(f"[Approval Reminders] Scheduler job failed: {exc}")
+
+
+def _run_insight_scan_job():
+    """Hourly: file 'What we noticed' cards from wastage, usage, prices and day close."""
+    try:
+        from database import SessionLocal
+        from services.insight_scan import scan_all_restaurants
+
+        db = SessionLocal()
+        try:
+            filed = scan_all_restaurants(db)
+            if filed:
+                logger.info(f"[Insight Scan] filed {filed} card(s)")
+        finally:
+            db.close()
+    except Exception as exc:
+        logger.error(f"[Insight Scan] Scheduler job failed: {exc}")
 
 
 def _run_escalation_sweep_job():

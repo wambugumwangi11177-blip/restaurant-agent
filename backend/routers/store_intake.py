@@ -6,6 +6,7 @@ once: lines and photos are not edited.
 """
 import hashlib
 import json
+import logging
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import Field
@@ -866,6 +867,20 @@ async def delivery_photo(
     return Response(content=storage.load(photo.storage_key), media_type=photo.content_type)
 
 
+def _note_price_rises(db, restaurant_id, receipt, moves) -> None:
+    """Tell the owner when an invoice price is clearly higher than before. Never blocks the accountant."""
+    from services.insight_scan import price_change_noticed
+
+    supplier = receipt.supplier.name if receipt.supplier else "the supplier"
+    try:
+        for item, old, new in moves:
+            price_change_noticed(db, restaurant_id, item, float(old or 0), float(new), f"on the delivery from {supplier}")
+        db.commit()
+    except Exception:
+        db.rollback()
+        logging.getLogger("routers.store_intake").exception("price change card failed for delivery %s", receipt.id)
+
+
 @router.post("/deliveries/{receipt_id}/prices")
 async def confirm_prices(
     receipt_id: int,
@@ -884,6 +899,7 @@ async def confirm_prices(
     if receipt is None:
         raise HTTPException(status_code=404, detail="Delivery not found")
     updated = 0
+    price_moves = []
     for entry in body.lines:
         line = db.query(models.DeliveryReceiptLine).filter(
             models.DeliveryReceiptLine.id == entry.line_id,
@@ -892,6 +908,7 @@ async def confirm_prices(
         if line is None or line.inventory_item_id is None:
             raise HTTPException(status_code=404, detail="Line not found")
         item = db.query(models.InventoryItem).filter(models.InventoryItem.id == line.inventory_item_id).first()
+        price_moves.append((item, item.cost_per_unit, entry.cost_per_unit_kes))
         item.cost_per_unit = entry.cost_per_unit_kes
         updated += 1
     record_entry(
@@ -901,6 +918,7 @@ async def confirm_prices(
         detail={"lines": updated},
     )
     db.commit()
+    _note_price_rises(db, restaurant.id, receipt, price_moves)
     from services import engine_triggers
 
     engine_triggers.after_prices_confirmed(db, restaurant.id)

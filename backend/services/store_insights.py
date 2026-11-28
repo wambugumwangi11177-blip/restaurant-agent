@@ -18,9 +18,25 @@ def actor_role_for(insight_type: str, *, touches_money: bool) -> str:
         return "owner"
     if insight_type in ("wastage_pattern", "recipe_variance", "slow_mover"):
         return "stockkeeper"
-    if insight_type in ("missed_close", "register_missed"):
+    if insight_type in ("missed_close", "late_close", "register_missed"):
         return "controller"
     return "manager"
+
+
+def already_filed(db: Session, restaurant_id: int, insight_type: str, dedupe_key: str) -> bool:
+    """True when a card with this key exists in any state, so a dismissed
+    card is not filed again for the same item and period."""
+    needle = f'"dedupe_key": {json.dumps(dedupe_key)}'
+    return (
+        db.query(models.StoreInsight.id)
+        .filter(
+            models.StoreInsight.restaurant_id == restaurant_id,
+            models.StoreInsight.insight_type == insight_type,
+            models.StoreInsight.action_json.contains(needle),
+        )
+        .first()
+        is not None
+    )
 
 
 def create_insight(

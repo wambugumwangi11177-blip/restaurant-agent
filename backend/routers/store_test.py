@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 import auth
 import models
+from time_utils import utcnow
 from database import get_db
 from leviii_test_seed import SeedError, reset_jack_empty_journey
 from routers.deps import get_or_create_restaurant
@@ -107,11 +108,57 @@ async def run_day_close_reminders(
     return {"sent": process_day_close_reminders(db, restaurant.id)}
 
 
+class RegisterReminderIn(StrictModel):
+    open_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    close_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+@router.post("/register-reminders")
+async def run_register_reminders(
+    body: RegisterReminderIn,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.get_current_user),
+    _: None = Depends(_require_test_stack),
+):
+    """Move the register open and close reminder times (HH:MM EAT) and fire what is due now."""
+    if current_user.role not in (models.Role.ADMIN, models.Role.SUPERADMIN):
+        raise HTTPException(status_code=403, detail="Owner only.")
+    from services.register_reminders import process_register_reminders
+
+    restaurant = get_or_create_restaurant(db, current_user)
+    if body.open_time:
+        restaurant.register_open_reminder_time = body.open_time
+    if body.close_time:
+        restaurant.day_close_reminder_time = body.close_time
+    db.commit()
+    return {"sent": process_register_reminders(db, restaurant.id)}
+
+
+@router.post("/insight-scan")
+async def run_insight_scan(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.get_current_user),
+    _: None = Depends(_require_test_stack),
+):
+    """Run the insight detectors for the owner's restaurant now."""
+    if current_user.role not in (models.Role.ADMIN, models.Role.SUPERADMIN):
+        raise HTTPException(status_code=403, detail="Owner only.")
+    from services.insight_scan import scan_restaurant
+
+    restaurant = get_or_create_restaurant(db, current_user)
+    created = scan_restaurant(db, restaurant.id)
+    db.commit()
+    return {"created": created}
+
+
 class InsightSeedIn(StrictModel):
     insight_type: str = "slow_mover"
     touches_money: bool = False
     noticed: str = "Flour has not moved in two weeks."
     actor: str | None = None
+    item_id: int | None = None
+    cost_per_unit: float | None = Field(default=None, ge=0)
+    par_level: float | None = Field(default=None, ge=0)
 
 
 @router.post("/store-insight")
@@ -126,6 +173,11 @@ async def seed_store_insight(
     from services import store_insights as insight_service
 
     restaurant = get_or_create_restaurant(db, current_user)
+    action: dict = {"action": "log_only", "dedupe_key": f"e2e:{body.insight_type}:{body.touches_money}:{utcnow().timestamp()}"}
+    if body.item_id is not None and body.cost_per_unit is not None:
+        action.update(action="set_item_cost", item_id=body.item_id, cost_per_unit=body.cost_per_unit)
+    elif body.item_id is not None and body.par_level is not None:
+        action.update(action="set_par_level", item_id=body.item_id, par_level=body.par_level)
     row = insight_service.create_insight(
         db,
         restaurant.id,
@@ -133,7 +185,7 @@ async def seed_store_insight(
         noticed=body.noticed,
         why_it_matters="Shelf space and margin if you ignore it.",
         suggested_change="Lower par or run a special.",
-        action={"action": "log_only", "dedupe_key": f"e2e:{body.insight_type}:{body.touches_money}"},
+        action=action,
         touches_money=body.touches_money,
     )
     if body.actor and not body.touches_money:

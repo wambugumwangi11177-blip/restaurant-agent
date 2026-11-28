@@ -176,6 +176,8 @@ class User(Base):
     # user simply falls back to that same default next request rather than
     # erroring — see deps.py.
     active_restaurant_id = Column(Integer, ForeignKey("restaurants.id"), nullable=True)
+    # LEVIII platform founder (developer console) — not a restaurant owner login.
+    is_founder = Column(Boolean, default=False, nullable=False, server_default="0")
 
     tenant = relationship("Tenant", back_populates="users")
 
@@ -1915,8 +1917,11 @@ class ClientError(Base):
     message = Column(Text, nullable=False)
     status_code = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=utcnow, nullable=False)
+    resolved_at = Column(DateTime, nullable=True)
+    resolved_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
 
-    user = relationship("User")
+    user = relationship("User", foreign_keys=[user_id])
+    resolved_by = relationship("User", foreign_keys=[resolved_by_user_id])
 
     __table_args__ = (
         Index("ix_client_errors_restaurant_created", "restaurant_id", "created_at"),

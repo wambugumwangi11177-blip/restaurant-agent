@@ -418,6 +418,9 @@ async def impersonate_staff(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.require_role(models.Role.ADMIN)),
 ):
+    from founder_auth import assert_not_founder_write
+
+    assert_not_founder_write(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
     member = db.query(models.StaffMember).filter(
         models.StaffMember.id == staff_id,

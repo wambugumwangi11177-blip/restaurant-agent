@@ -212,6 +212,7 @@ class MeOut(StrictModel):
     # Vibanda dedicated-dashboard routing (plan 2026-09-12): the frontend
     # forks on tenant, not restaurant — a tenant may have several restaurants.
     tenant_name: str | None = None
+    is_founder: bool = False
     impersonation: ImpersonationBanner | None = None
 
 
@@ -329,9 +330,7 @@ def _authenticate_password_user(
     _mark_password_authenticated(user, db)
     db.commit()
 
-    access_token = auth.create_access_token(
-        data={"sub": user.email, "ver": user.token_version or 0}
-    )
+    access_token = auth.create_access_token(data=auth.login_token_data(user))
     return {"access_token": access_token, "token_type": "bearer"}
 
 
@@ -400,7 +399,7 @@ async def set_initial_password(
     user.last_login_at = utcnow()
     _mark_password_authenticated(user, db)
     db.commit()
-    access_token = auth.create_access_token(data={"sub": user.email, "ver": user.token_version or 0})
+    access_token = auth.create_access_token(data=auth.login_token_data(user))
     return {"access_token": access_token, "token_type": "bearer"}
 
 
@@ -437,6 +436,7 @@ async def read_users_me(
         "restaurant_name": restaurant.name if restaurant else None,
         "restaurant_id": restaurant.id if restaurant else None,
         "tenant_name": current_user.tenant.name if current_user.tenant else None,
+        "is_founder": bool(getattr(current_user, "is_founder", False)),
         # Real Owner impersonation (see routers/staff.py /impersonate):
         # non-null only when this request is running as the target of an
         # active session. Lets the frontend show the "Viewing as..." banner
@@ -850,7 +850,7 @@ async def quick_switch(
         ))
         db.commit()
 
-    access_token = auth.create_access_token(data={"sub": target.email, "ver": target.token_version or 0})
+    access_token = auth.create_access_token(data=auth.login_token_data(target))
     return {"access_token": access_token, "token_type": "bearer"}
 
 

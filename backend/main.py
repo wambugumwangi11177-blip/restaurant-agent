@@ -42,6 +42,7 @@ from routers import (
     eleven_import,
     store_intake,
     team_activity,
+    founder_console,
     store_control,
     store_cash_close,
     store_insights,
@@ -700,6 +701,8 @@ from observer_mode import ObserverModeMiddleware
 app.add_middleware(ObserverModeMiddleware)
 from middleware.money_redaction import MoneyRedactionMiddleware
 app.add_middleware(MoneyRedactionMiddleware)
+from middleware.founder_readonly import FounderReadOnlyMiddleware
+app.add_middleware(FounderReadOnlyMiddleware)
 
 # ── Routers ───────────────────────────────────────────────────────────────────
 #
@@ -742,6 +745,7 @@ _VERSIONED_ROUTERS = [
     eleven_v11_settings.router,
     eleven_v11_team.router,
     team_activity.router,
+    founder_console.router,
     eleven_help.router,
     eleven_home.router,
     eleven_outcomes.router,

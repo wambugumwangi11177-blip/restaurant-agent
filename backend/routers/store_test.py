@@ -134,6 +134,29 @@ async def run_register_reminders(
     return {"sent": process_register_reminders(db, restaurant.id)}
 
 
+@router.post("/register-reset")
+async def reset_register_today(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.get_current_user),
+    _: None = Depends(_require_test_stack),
+):
+    """Forget today's register open, register close and cash close so they can be done again."""
+    if current_user.role not in (models.Role.ADMIN, models.Role.SUPERADMIN):
+        raise HTTPException(status_code=403, detail="Owner only.")
+    from bill_schedule import business_today
+
+    restaurant = get_or_create_restaurant(db, current_user)
+    day = business_today()
+    checks = db.query(models.RegisterCheck).filter(
+        models.RegisterCheck.restaurant_id == restaurant.id, models.RegisterCheck.business_date == day
+    ).delete(synchronize_session=False)
+    cash = db.query(models.DayCashClose).filter(
+        models.DayCashClose.restaurant_id == restaurant.id, models.DayCashClose.business_date == day
+    ).delete(synchronize_session=False)
+    db.commit()
+    return {"register_checks": checks, "cash_closes": cash}
+
+
 @router.post("/insight-scan")
 async def run_insight_scan(
     db: Session = Depends(get_db),

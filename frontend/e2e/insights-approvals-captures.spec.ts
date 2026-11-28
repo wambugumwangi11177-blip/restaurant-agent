@@ -116,34 +116,70 @@ test("money card is owner-only and applies only on approve; stock card goes to J
   await seed(request, owner, { insight_type: "supplier_price", touches_money: true, item_id: item.id, cost_per_unit: item.cost })
     .then((id) => request.post(`${API}/api/v1/store/insights/${id}/resolve`, { headers: auth(owner), data: { decision: "approve" } }));
 
-  // Jack opens the stock card and dismisses it.
+  // Jack sees the stock card on his requests screen and dismisses it there.
   const jackPage = await session(browser, jack);
   await jackPage.goto("/store/requests");
-  await shot(jackPage, "03-jack-requests.png");
-  await jackPage.goto(`/eleven/decisions/insight/${stockId}`);
-  await expect(jackPage.getByRole("heading", { name: /what we noticed/i }).first()).toBeVisible({ timeout: 45_000 });
-  await shot(jackPage, "04-jack-stock-card.png");
-  await jackPage.getByRole("button", { name: /^Dismiss$/ }).click();
+  const card = jackPage.locator(`article[data-kind="insight"][data-id="${stockId}"]`);
+  await expect(card).toBeVisible({ timeout: 45_000 });
+  await expect(jackPage.locator(`article[data-kind="insight"][data-id="${moneyId}"]`)).toHaveCount(0);
+  await shot(jackPage, "03-jack-stock-card.png");
+  await card.getByRole("button", { name: /^Dismiss$/ }).click();
+  await expect(card).toHaveCount(0, { timeout: 30_000 });
   await expect.poll(async () => (await approvalsFor(request, jack)).map((r) => r.id), { timeout: 30_000 }).not.toContain(stockId);
-  await shot(jackPage, "05-jack-after-dismiss.png");
+  await shot(jackPage, "04-jack-after-dismiss.png");
 });
 
-test("register opening float and closing count show on the cash screen", async ({ browser, request }) => {
-  test.setTimeout(240_000);
+async function reminderTitles(request: APIRequestContext, tok: string): Promise<string[]> {
+  const res = await request.get(`${API}/api/v1/notifications/`, { headers: auth(tok) });
+  expect(res.ok()).toBeTruthy();
+  return ((await res.json()).items ?? [])
+    .filter((n: { event_type?: string; body?: string }) => n.event_type === "register_reminder")
+    .map((n: { title: string; body: string }) => `${n.title} ${(n.body.match(/\[(.*)\]/) ?? [])[1] ?? ""}`);
+}
+
+test("a missed open reminds the accountant then escalates to the owner; opening float and closing count work", async ({ browser, request }) => {
+  test.setTimeout(300_000);
+  const owner = await token(request, "owner@eleven.leviii", OWNER_PASS);
   const amina = await token(request, "amina@eleven.leviii", STAFF_PASS);
-  const status = await request.get(`${API}/api/v1/store/cash-close/status`, { headers: auth(amina) });
-  expect(status.ok()).toBeTruthy();
+  const jack = await token(request, "jack@eleven.leviii", STAFF_PASS);
+
+  const before = await (await request.get(`${API}/api/v1/store/cash-close/status`, { headers: auth(amina) })).json();
+  const reset = await request.post(`${API}/api/v1/test/register-reset`, { headers: auth(owner) });
+  expect(reset.ok()).toBeTruthy();
+
+  // Open reminder set far enough in the past that the owner escalation is due; close reminder pushed to the end of the day.
+  const fire = () => request.post(`${API}/api/v1/test/register-reminders`, { headers: auth(owner), data: { open_time: "05:00", close_time: "23:59" } });
+  expect((await fire()).ok()).toBeTruthy();
+  const aminaOpen = (await reminderTitles(request, amina)).filter((t) => t.startsWith("Confirm opening float"));
+  expect(aminaOpen.length).toBeGreaterThan(0);
+  const ownerEsc = () => reminderTitles(request, owner).then((r) => r.filter((t) => t.startsWith("Opening float still missing")));
+  expect((await ownerEsc()).length).toBe(1);
+  expect((await reminderTitles(request, jack)).filter((t) => /opening float|drawer/i.test(t))).toEqual([]);
+  await fire();
+  expect((await ownerEsc()).length).toBe(1); // no duplicate escalation
+
   const page = await session(browser, amina);
   await page.goto("/store/cash-close");
-  await expect(page.getByText(/Opening float:/i)).toBeVisible({ timeout: 45_000 });
-  await shot(page, "06-register-before.png");
-  const open = page.getByRole("button", { name: /Confirm opening float/i });
-  if (await open.isVisible().catch(() => false)) {
-    await page.getByLabel(/Opening float \(KES\)/i).fill("500");
-    await open.click();
-    await expect(page.getByText(/Opening float: Done/i)).toBeVisible({ timeout: 30_000 });
-  }
-  await shot(page, "07-register-open-done.png");
-  await expect(page.getByLabel(/Drawer cash counted/i).or(page.getByText(/recorded/i))).toBeVisible();
-  await shot(page, "08-register-closing-count.png");
+  await expect(page.getByText(/Opening float: Still needed/i)).toBeVisible({ timeout: 45_000 });
+  await shot(page, "05-register-open-missed.png");
+  await page.getByLabel(/Opening float \(KES\)/i).fill("500");
+  await page.getByRole("button", { name: /Confirm opening float/i }).click();
+  await expect(page.getByText(/Opening float: Done/i)).toBeVisible({ timeout: 30_000 });
+  await shot(page, "06-register-open-done.png");
+  const sentAfterOpen = await (await fire()).json();
+  expect(sentAfterOpen.sent).toBe(0); // nothing more once the float is in
+
+  await page.getByLabel(/^Cash counted/i).fill("1500");
+  await page.getByLabel(/M-Pesa counted/i).fill("800");
+  await page.getByLabel(/Drawer cash counted/i).fill("1400");
+  await shot(page, "07-register-closing-count-form.png");
+  await page.getByRole("button", { name: /Save cash close/i }).click();
+  await expect(page.getByText(/Closing drawer count: Done/i)).toBeVisible({ timeout: 30_000 });
+  await shot(page, "08-register-closing-count-done.png");
+
+  // Put the reminder times back.
+  await request.post(`${API}/api/v1/test/register-reminders`, {
+    headers: auth(owner),
+    data: { open_time: before.register_open_reminder_time || "08:00", close_time: before.reminder_time || "22:00" },
+  });
 });

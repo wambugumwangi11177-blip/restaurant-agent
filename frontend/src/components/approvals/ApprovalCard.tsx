@@ -81,8 +81,25 @@ function PhotoLightbox({ path, onClose }: { path: string; onClose: () => void })
   );
 }
 
-export default function ApprovalCard({ item }: { item: ApprovalFeedItem }) {
+export default function ApprovalCard({ item, onResolved }: { item: ApprovalFeedItem; onResolved?: () => void }) {
   const [enlarge, setEnlarge] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState("");
+  // Staff act on their own "What we noticed" cards here. Money cards never reach this list.
+  const canAct = Boolean(onResolved) && item.kind === "insight" && item.approval_needs_you;
+
+  async function resolve(decision: "approve" | "dismiss") {
+    setBusy(true);
+    setFailed("");
+    try {
+      await api.post(`/api/v1/store/insights/${item.id}/resolve`, { decision });
+      onResolved?.();
+    } catch {
+      setFailed("Could not save that. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
   if (!item.approval_card_title) return null;
   const primary = item.approval_viewer_is_actor;
   const bullets = (item.approval_detail_bullets ?? []).filter(
@@ -115,6 +132,17 @@ export default function ApprovalCard({ item }: { item: ApprovalFeedItem }) {
         {!primary && item.approval_waiting_on && (
           <p className="mt-2 text-xs text-zinc-400">You will be told when it is decided.</p>
         )}
+        {canAct && (
+          <div className="mt-3 flex gap-2">
+            <button type="button" disabled={busy} onClick={() => void resolve("approve")} className="min-h-11 flex-1 rounded-2xl px-4 text-sm font-medium leviii-btn-primary">
+              Do it
+            </button>
+            <button type="button" disabled={busy} onClick={() => void resolve("dismiss")} className="min-h-11 flex-1 rounded-2xl border border-white/25 px-4 text-sm text-zinc-200">
+              Dismiss
+            </button>
+          </div>
+        )}
+        {failed && <p className="mt-2 text-sm text-red-300">{failed}</p>}
       </article>
       {enlarge && item.photo_path && <PhotoLightbox path={item.photo_path} onClose={() => setEnlarge(false)} />}
     </>

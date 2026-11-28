@@ -55,10 +55,10 @@ test("founder lands on the console, sees restaurants, activity and problems, and
   expect(list.ok()).toBeTruthy();
   const restaurants = (await list.json()).restaurants ?? [];
   expect(restaurants.length).toBeGreaterThan(0);
-  const eleven = restaurants.find((r: { name?: string; tenant_name?: string }) =>
-    /eleven/i.test(`${r.name ?? ""} ${r.tenant_name ?? ""}`),
-  );
-  expect(eleven, "Eleven is in the founder list").toBeTruthy();
+  const jackMe = await (await request.get(`${API}/api/v1/auth/me`, { headers: auth(jack) })).json();
+  const eleven = restaurants.find((r: { id: number }) => r.id === jackMe.restaurant_id)
+    || restaurants.find((r: { name?: string; tenant_name?: string }) => /eleven/i.test(`${r.name ?? ""} ${r.tenant_name ?? ""}`));
+  expect(eleven, "Jack's Eleven restaurant is in the founder list").toBeTruthy();
 
   // Owner and staff cannot use founder APIs.
   for (const [who, tok] of [["owner", owner], ["jack", jack], ["amina", amina]] as const) {
@@ -102,10 +102,10 @@ test("founder lands on the console, sees restaurants, activity and problems, and
   await expect(page.getByText(/setup done|in progress/i).first()).toBeVisible();
   await shot(page, "01-founder-restaurants.png");
 
-  await page.getByRole("link", { name: /eleven/i }).first().click();
+  await page.getByRole("link", { name: new RegExp(`${eleven.name.replace(/[()]/g, "\\$&")} ·`, "i") }).click();
   await expect(page.getByRole("heading", { name: /team activity/i })).toBeVisible({ timeout: 45_000 });
   await expect(page.getByRole("heading", { name: /^problems$/i })).toBeVisible();
-  await expect(page.getByText(unique)).toBeVisible();
+  await expect(page.getByText(unique)).toBeVisible({ timeout: 45_000 });
   await shot(page, "02-eleven-activity-problems.png");
 
   const problem = page.locator("li", { hasText: unique });
@@ -120,11 +120,15 @@ test("founder lands on the console, sees restaurants, activity and problems, and
     data: { kind: "script", screen: "/store/stock", message: unique2 },
   });
   expect(reported2.status()).toBe(202);
+  await expect.poll(async () => {
+    const notes = await request.get(`${API}/api/v1/notifications/`, { headers: auth(founder) });
+    const items = (await notes.json()).items ?? [];
+    return items.some((n: { event_type?: string; body?: string }) => n.event_type === "founder_problem" && (n.body || "").includes(unique2));
+  }, { timeout: 30_000 }).toBeTruthy();
   await page.goto("/founder");
   await expect(page.getByRole("heading", { name: /client restaurants/i })).toBeVisible({ timeout: 45_000 });
-  const bell = page.getByRole("button", { name: /notifications/i }).or(page.locator("button").filter({ has: page.locator("svg") }).first());
-  await bell.click();
-  await expect(page.getByText(/problem/i).first()).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: /notifications/i }).click();
+  await expect(page.getByText(unique2)).toBeVisible({ timeout: 20_000 });
   await shot(page, "04-founder-problem-notification.png");
 
   // Owner and staff see no founder chrome, and /founder is not found.
@@ -139,7 +143,7 @@ test("founder lands on the console, sees restaurants, activity and problems, and
     expect(other.url()).not.toContain("/founder");
     await shot(other, shotName);
     await other.goto("/founder");
-    await expect(other.getByText(/not found/i)).toBeVisible({ timeout: 45_000 });
+    await expect(other.getByRole("heading", { name: /^not found$/i })).toBeVisible({ timeout: 45_000 });
     await shot(other, who === "owner" ? "07-owner-founder-forbidden.png" : "08-jack-founder-forbidden.png");
   }
 });

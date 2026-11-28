@@ -24,9 +24,10 @@ export default function FounderLayout({ children }: { children: React.ReactNode 
 
   if (!user.is_founder) {
     return (
-      <p role="status" className="owner-glass-theme min-h-screen p-6 text-zinc-300">
-        Not found.
-      </p>
+      <main className="owner-glass-theme min-h-screen bg-zinc-950 p-6 text-zinc-100">
+        <h1 className="text-xl font-medium">Not found</h1>
+        <p className="mt-2 text-sm text-zinc-400">This page is not available for this login.</p>
+      </main>
     );
   }
 
@@ -37,7 +38,7 @@ export default function FounderLayout({ children }: { children: React.ReactNode 
           <p className="text-sm font-medium text-zinc-200">LEVIII · Founder</p>
           <p className="text-xs text-zinc-500">Read-only across restaurants · resolve screen problems</p>
         </div>
-        <NotificationBell ownerHome="/founder" />
+        <NotificationBell />
       </header>
       <main className="mx-auto max-w-4xl p-4">{children}</main>
     </div>

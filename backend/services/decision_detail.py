@@ -71,7 +71,7 @@ async def build_decision_detail(
             and (
                 match.get("approval_needs_you")
                 or match.get("approval_viewer_is_actor")
-                or kind in ("restock", "cost", "cost_unknown", "waste", "spoilage", "close", "handover", "delivery", "schedule", "zone_photo")
+                or kind in ("restock", "cost", "cost_unknown", "waste", "spoilage", "close", "handover", "delivery", "schedule", "zone_photo", "insight")
             )
         ),
         "photo_url": match.get("photo_path"),
@@ -137,6 +137,28 @@ async def build_decision_detail(
             "usage_sparkline": [],
             "numbers": nums,
             "next_step": f"Waiting on {actor} to key the amount" if kind == "cost_unknown" else "Approve to add this cost",
+        }
+    if kind == "insight":
+        row = (
+            db.query(models.StoreInsight)
+            .filter(models.StoreInsight.id == item_id, models.StoreInsight.restaurant_id == restaurant.id)
+            .first()
+        )
+        why = row.why_it_matters if row else owner_facing_text(match.get("approval_insight_why") or "")
+        suggested = (row.suggested_change if row else match.get("approval_insight_suggested")) or ""
+        noticed = row.noticed if row else base.get("headline")
+        return {
+            **base,
+            "headline": owner_facing_text(noticed or base["headline"]),
+            "why": owner_facing_text(why),
+            "what_we_saw": [
+                {"label": "Why it matters", "value": owner_facing_text(why)},
+                {"label": "Suggested change", "value": owner_facing_text(suggested)},
+            ],
+            "usage_sparkline": [],
+            "numbers": {},
+            "suggested_change": suggested,
+            "next_step": "Approve to apply after you are happy, change it, or dismiss.",
         }
     if kind in ("waste", "spoilage"):
         row = db.query(models.SpoilageRecord).filter(models.SpoilageRecord.id == item_id).first()

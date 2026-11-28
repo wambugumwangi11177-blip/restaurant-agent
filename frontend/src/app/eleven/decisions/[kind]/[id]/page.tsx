@@ -20,6 +20,7 @@ type DecisionPayload = {
   next_step?: string;
   po_draft?: { supplier_name?: string; lines?: { item_name: string; quantity: number; unit: string }[] };
   freshness?: string;
+  suggested_change?: string;
 };
 
 export default function DecisionPage() {
@@ -29,6 +30,8 @@ export default function DecisionPage() {
   const id = String(params.id);
   const [data, setData] = useState<DecisionPayload | null>(null);
   const [busy, setBusy] = useState(false);
+  const [reviseText, setReviseText] = useState("");
+  const isInsight = kind === "insight";
 
   const load = useCallback(() => {
     api.get(`/api/v1/eleven/decisions/${kind}/${id}`).then((r) => setData(r.data));
@@ -38,10 +41,21 @@ export default function DecisionPage() {
     load();
   }, [load]);
 
-  async function decide(decision: "approve" | "decline") {
+  async function decide(decision: "approve" | "decline" | "dismiss" | "revise") {
     setBusy(true);
     try {
-      await api.post("/api/v1/store/approvals", { kind, id: Number(id), decision });
+      if (isInsight) {
+        await api.post(`/api/v1/store/insights/${id}/resolve`, {
+          decision: decision === "decline" ? "dismiss" : decision,
+          suggested_change: decision === "revise" ? reviseText : undefined,
+        });
+      } else {
+        await api.post("/api/v1/store/approvals", {
+          kind,
+          id: Number(id),
+          decision: decision === "dismiss" ? "decline" : decision === "revise" ? "decline" : decision,
+        });
+      }
       router.push("/eleven");
       router.refresh();
     } finally {
@@ -53,10 +67,10 @@ export default function DecisionPage() {
   const nums = data?.numbers;
 
   return (
-    <OwnerShell title="Decision">
+    <OwnerShell title={isInsight ? "What we noticed" : "Decision"}>
       <div className="owner-premium-stack">
         <ExplainedCard
-          title={kind.replace(/_/g, " ")}
+          title={isInsight ? "What we noticed" : kind.replace(/_/g, " ")}
           headline={data?.headline}
           sub={data?.why}
           what="What we saw, the numbers, and a photo when one was taken."
@@ -124,23 +138,57 @@ export default function DecisionPage() {
         {data?.next_step ? <p className="text-sm text-zinc-300">{data.next_step}</p> : null}
 
         {data?.can_act ? (
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              className="owner-oat-highlight flex-1 px-4 py-3 text-sm font-medium"
-              onClick={() => void decide("approve")}
-            >
-              Approve
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              className="flex-1 rounded-2xl border border-white/25 px-4 py-3 text-sm text-zinc-200"
-              onClick={() => void decide("decline")}
-            >
-              Defer
-            </button>
+          <div className="space-y-3">
+            {isInsight && (
+              <label className="block text-sm text-zinc-300">
+                Change it to
+                <textarea
+                  value={reviseText}
+                  onChange={(e) => setReviseText(e.target.value)}
+                  placeholder={data.suggested_change || "What should we do instead?"}
+                  className="mt-1 min-h-20 w-full rounded-2xl border border-white/15 bg-black/30 px-3 py-2"
+                />
+              </label>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                className="owner-oat-highlight flex-1 px-4 py-3 text-sm font-medium"
+                onClick={() => void decide("approve")}
+              >
+                Approve
+              </button>
+              {isInsight ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="flex-1 rounded-2xl border border-white/25 px-4 py-3 text-sm text-zinc-200"
+                    onClick={() => void decide("revise")}
+                  >
+                    Change it
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="flex-1 rounded-2xl border border-white/25 px-4 py-3 text-sm text-zinc-200"
+                    onClick={() => void decide("dismiss")}
+                  >
+                    Dismiss
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="flex-1 rounded-2xl border border-white/25 px-4 py-3 text-sm text-zinc-200"
+                  onClick={() => void decide("decline")}
+                >
+                  Defer
+                </button>
+              )}
+            </div>
           </div>
         ) : null}
       </div>

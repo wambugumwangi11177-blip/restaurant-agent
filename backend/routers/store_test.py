@@ -105,3 +105,38 @@ async def run_day_close_reminders(
     restaurant.day_close_reminder_time = body.reminder_time
     db.commit()
     return {"sent": process_day_close_reminders(db, restaurant.id)}
+
+
+class InsightSeedIn(StrictModel):
+    insight_type: str = "slow_mover"
+    touches_money: bool = False
+    noticed: str = "Flour has not moved in two weeks."
+    actor: str | None = None
+
+
+@router.post("/store-insight")
+async def seed_store_insight(
+    body: InsightSeedIn,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.get_current_user),
+    _: None = Depends(_require_test_stack),
+):
+    if current_user.role not in (models.Role.ADMIN, models.Role.SUPERADMIN):
+        raise HTTPException(status_code=403, detail="Owner only.")
+    from services import store_insights as insight_service
+
+    restaurant = get_or_create_restaurant(db, current_user)
+    row = insight_service.create_insight(
+        db,
+        restaurant.id,
+        insight_type=body.insight_type,
+        noticed=body.noticed,
+        why_it_matters="Shelf space and margin if you ignore it.",
+        suggested_change="Lower par or run a special.",
+        action={"action": "log_only", "dedupe_key": f"e2e:{body.insight_type}:{body.touches_money}"},
+        touches_money=body.touches_money,
+    )
+    if body.actor and not body.touches_money:
+        row.actor_staff_role = body.actor
+    db.commit()
+    return {"id": row.id, "kind": "insight", "touches_money": row.touches_money}

@@ -87,9 +87,9 @@ async def owner_pnl(
 ):
     _require_owner(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
-    profit = get_profit_intelligence(db, restaurant.id)
-    engineering = get_menu_engineering(db, restaurant.id)
     costs = dish_cost_map(db, restaurant.id)
+    profit = get_profit_intelligence(db, restaurant.id, recipe_costs=costs)
+    engineering = get_menu_engineering(db, restaurant.id, recipe_costs=costs)
     recipe_backed = sum(1 for cid in costs.values() if cid > 0)
     summary = profit.get("summary") or {}
     since = utcnow() - timedelta(days=30)

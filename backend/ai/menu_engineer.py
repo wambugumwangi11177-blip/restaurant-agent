@@ -100,14 +100,15 @@ def _menu_optimization_score(classifications: Counter, avg_food_cost: float,
 # ─────────────────────────────────────────────────────────────────────────────
 # MAIN ENTRY POINT
 # ─────────────────────────────────────────────────────────────────────────────
-def get_menu_engineering(db: Session, restaurant_id: int) -> dict:
+def get_menu_engineering(db: Session, restaurant_id: int, recipe_costs: dict[int, int] | None = None) -> dict:
     """Exhaustive menu engineering analysis."""
     items = db.query(models.MenuItem).filter(
         models.MenuItem.restaurant_id == restaurant_id
     ).all()
     from services.dish_cost import dish_cost_map
 
-    recipe_costs = dish_cost_map(db, restaurant_id)
+    if recipe_costs is None:
+        recipe_costs = dish_cost_map(db, restaurant_id)
     for item in items:
         rc = recipe_costs.get(item.id, 0)
         if rc > 0:
@@ -198,7 +199,11 @@ def get_menu_engineering(db: Session, restaurant_id: int) -> dict:
             func.sum(models.OrderItem.quantity).label("qty"),
         )
         .join(models.Order)
-        .filter(models.Order.restaurant_id == restaurant_id, models.Order.status != models.OrderStatus.CANCELLED)
+        .filter(
+            models.Order.restaurant_id == restaurant_id,
+            models.Order.status != models.OrderStatus.CANCELLED,
+            models.Order.created_at >= thirty_days_ago,
+        )
         .group_by(models.OrderItem.menu_item_id, hour_expr)
         .all()
     )

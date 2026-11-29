@@ -157,3 +157,44 @@ def test_signing_in_is_recorded_for_staff_only(client, db_session):
     assert client.post("/api/v1/auth/login", json={"email": jack.email, "password": "TempPass1"}).status_code == 200
     rows = db_session.query(models.StaffEntryAudit).filter_by(action="signed_in").all()
     assert [r.user_id for r in rows] == [jack.id]
+
+
+
+def test_approved_insight_changes_show_in_team_activity(client, db_session):
+    from services import store_insights as insight_service
+
+    owner, jack, _amina, restaurant = _stack(client, db_session, "applied")
+    item = models.InventoryItem(restaurant_id=restaurant.id, item_name="Cooking oil", unit="L", cost_per_unit=100)
+    db_session.add(item)
+    db_session.commit()
+    row = insight_service.create_insight(
+        db_session,
+        restaurant.id,
+        insight_type="supplier_price",
+        noticed="Oil price rose.",
+        why_it_matters="The last delivery cost more.",
+        suggested_change="Update the item cost to 120 KES.",
+        action={"action": "set_item_cost", "item_id": item.id, "cost_per_unit": 120},
+        touches_money=True,
+    )
+    db_session.commit()
+
+    before = client.get("/api/v1/eleven/team-activity", headers=_auth(_token(owner))).json()
+    assert all(e["label"] != "Applied a suggestion" for e in before["events"])
+
+    approved = client.post(
+        f"/api/v1/store/insights/{row.id}/resolve",
+        headers=_auth(_token(owner)),
+        json={"decision": "approve"},
+    )
+    assert approved.status_code == 200, approved.text
+    db_session.refresh(item)
+    assert item.cost_per_unit == 120
+
+    feed = client.get("/api/v1/eleven/team-activity", headers=_auth(_token(owner))).json()
+    applied = [e for e in feed["events"] if e["label"] == "Applied a suggestion"]
+    assert len(applied) == 1, feed["events"]
+    assert applied[0]["person_id"] == owner.id
+    assert "insight" in (applied[0]["summary"] or "").lower()
+    only_jack = client.get(f"/api/v1/eleven/team-activity?person={jack.id}", headers=_auth(_token(owner))).json()
+    assert all(e["label"] != "Applied a suggestion" for e in only_jack["events"])

@@ -5,6 +5,7 @@ import re
 from datetime import timezone
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 import models
@@ -44,7 +45,10 @@ _LABELS = {
     "running_cost_added": "Added a running cost",
     "running_cost_paid": "Marked a running cost paid",
     "approval_threshold": "Changed an approval limit",
+    "insight_applied": "Applied a suggestion",
 }
+_OWNER_VISIBLE_ACTIONS = frozenset({"insight_applied"})
+
 _PHOTO_CHECK = {
     "match": "matches the photos",
     "mismatch": "does not match the photos",
@@ -139,9 +143,16 @@ def build_team_activity(
     staff_ids = {user.id for user in staff}
     scope = [person] if person in staff_ids else list(staff_ids) if person is None else []
 
+    if person is None:
+        audit_who = or_(
+            models.StaffEntryAudit.user_id.in_(scope),
+            models.StaffEntryAudit.action.in_(_OWNER_VISIBLE_ACTIONS),
+        )
+    else:
+        audit_who = models.StaffEntryAudit.user_id.in_(scope)
     query = db.query(models.StaffEntryAudit).filter(
         models.StaffEntryAudit.restaurant_id == restaurant.id,
-        models.StaffEntryAudit.user_id.in_(scope),
+        audit_who,
         models.StaffEntryAudit.action.notlike("%\\_ai\\_unavailable", escape="\\"),
     )
     if before is not None:
@@ -151,6 +162,11 @@ def build_team_activity(
     rows = rows[:limit]
     users = {user.id: user for user in staff}
     names = {item["id"]: item["name"] for item in people}
+    missing = {row.user_id for row in rows if row.user_id not in users}
+    if missing:
+        extras = db.query(models.User).filter(models.User.id.in_(missing)).all()
+        users.update({user.id: user for user in extras})
+        names.update({user.id: person_of(db, user)["person_name"] for user in extras})
     attached = _attachments(db, rows)
     events = []
     for row in rows:

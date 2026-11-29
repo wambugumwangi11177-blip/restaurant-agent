@@ -16,7 +16,12 @@ from time_utils import utcnow
 
 logger = logging.getLogger("platform_import_runner")
 
-_TMP_ROOT = Path(os.getenv("PLATFORM_IMPORT_TMP", "/agent/repos/restaurant-agent/.tmp/platform_imports"))
+def _import_tmp_root() -> Path:
+    override = os.getenv("PLATFORM_IMPORT_TMP")
+    if override:
+        return Path(override)
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    return repo_root / ".tmp" / "platform_imports"
 
 
 def _parse(filename: str, data: bytes, sheet: str | None):
@@ -110,7 +115,8 @@ def enqueue_platform_import(
     sheet: str | None,
     align_sales_to_yesterday: bool,
 ) -> models.PlatformImportJob:
-    _TMP_ROOT.mkdir(parents=True, exist_ok=True)
+    tmp_root = _import_tmp_root()
+    tmp_root.mkdir(parents=True, exist_ok=True)
     job = models.PlatformImportJob(
         restaurant_id=restaurant_id,
         uploaded_by_user_id=actor.id,
@@ -123,7 +129,7 @@ def enqueue_platform_import(
     )
     db.add(job)
     db.flush()
-    path = _TMP_ROOT / f"job_{job.id}_{filename or 'upload'}"
+    path = tmp_root / f"job_{job.id}_{filename or 'upload'}"
     path.write_bytes(data)
     job.file_path = str(path)
     db.commit()

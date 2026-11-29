@@ -387,11 +387,16 @@ def _performance(db: Session, rid: int) -> dict:
 DIRECT_SOURCE_TENANTS = frozenset({"demo restaurant", "eleven"})
 
 
+def _is_direct_source_name(name: str | None) -> bool:
+    cleaned = (name or "").strip().lower()
+    return cleaned in DIRECT_SOURCE_TENANTS or cleaned.endswith("(demo)")
+
+
 def records_directly(db: Session, tenant_id: int | None) -> bool:
     if tenant_id is None:
         return False
     name = db.query(models.Tenant.name).filter(models.Tenant.id == tenant_id).scalar()
-    return (name or "").strip().lower() in DIRECT_SOURCE_TENANTS
+    return _is_direct_source_name(name)
 
 
 def source_is_trusted(connection: dict) -> bool:

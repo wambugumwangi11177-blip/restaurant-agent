@@ -1,8 +1,11 @@
-"""Owner-only workbook import into the Eleven restaurant.
+"""Workbook import for a restaurant.
 
-Sheets: Items, Suppliers, Recipes, Opening count. A CSV is one of those
-sheets, named by the caller. Confirm is idempotent: a natural key that was
-already applied is skipped and never duplicated.
+The official template sheets are Items, Suppliers, Recipes, and Opening count.
+A CSV is one of those sheets, named by the caller. A richer operations pack
+(Menu, Ingredients, Recipes, Suppliers, plus optional till sales and receiving)
+is detected automatically and mapped onto the same confirm path. Confirm is
+idempotent: a natural key that was already applied is skipped and never
+duplicated. Prices are taken from the file and are never changed later.
 """
 from __future__ import annotations
 
@@ -43,6 +46,10 @@ class ParsedRow:
 @dataclass
 class ParsedWorkbook:
     rows: list[ParsedRow] = field(default_factory=list)
+    format: str = "template"
+    skipped_sheets: list[dict] = field(default_factory=list)
+    restaurant_name: str = ""
+    latest_stock_date: str = ""
 
     def errors(self) -> list[ParsedRow]:
         return [row for row in self.rows if row.status == "error"]
@@ -195,6 +202,9 @@ def parse_xlsx(data: bytes) -> ParsedWorkbook:
         book = load_workbook(io.BytesIO(data), data_only=True, read_only=True)
     except Exception as exc:
         raise ValueError("That file is not a readable Excel workbook") from exc
+    from operations_workbook import is_operations_workbook, parse_operations_workbook
+    if is_operations_workbook(book):
+        return parse_operations_workbook(book)
     found = set()
     parsed = ParsedWorkbook()
     for sheet in book.worksheets:
@@ -271,6 +281,9 @@ def apply_import(db: Session, restaurant_id: int, user: models.User, parsed: Par
     if parsed.errors():
         raise ValueError("Fix the row errors before confirming")
     summary = {sheet: {"inserted": 0, "skipped": 0} for sheet in SHEETS}
+    if parsed.format == "operations":
+        for extra in ("menu", "sales", "receiving"):
+            summary[extra] = {"inserted": 0, "skipped": 0}
 
     for row in parsed.ready("suppliers"):
         name = row.values["name"]
@@ -280,14 +293,17 @@ def apply_import(db: Session, restaurant_id: int, user: models.User, parsed: Par
                 _mark(db, restaurant_id, "suppliers", key)
             summary["suppliers"]["skipped"] += 1
             continue
-        db.add(models.Supplier(
+        supplier = models.Supplier(
             restaurant_id=restaurant_id,
             name=name,
             contact_phone=row.values["contact_phone"],
             contact_email=row.values["contact_email"],
             notes=row.values["notes"],
             created_at=utcnow(),
-        ))
+        )
+        if row.values.get("avg_lead_days") is not None:
+            supplier.avg_lead_days = row.values["avg_lead_days"]
+        db.add(supplier)
         _mark(db, restaurant_id, "suppliers", key)
         summary["suppliers"]["inserted"] += 1
     db.flush()
@@ -300,7 +316,7 @@ def apply_import(db: Session, restaurant_id: int, user: models.User, parsed: Par
                 _mark(db, restaurant_id, "items", key)
             summary["items"]["skipped"] += 1
             continue
-        db.add(models.InventoryItem(
+        item = models.InventoryItem(
             restaurant_id=restaurant_id,
             item_name=name,
             quantity=0,
@@ -309,7 +325,11 @@ def apply_import(db: Session, restaurant_id: int, user: models.User, parsed: Par
             low_stock_threshold=row.values["low_stock_threshold"],
             par_level=row.values["par_level"],
             expiry_days=30,
-        ))
+        )
+        if parsed.format == "operations":
+            from operations_workbook import apply_item_extras
+            apply_item_extras(item, row.values, db, restaurant_id)
+        db.add(item)
         _mark(db, restaurant_id, "items", key)
         summary["items"]["inserted"] += 1
     db.flush()
@@ -328,6 +348,12 @@ def apply_import(db: Session, restaurant_id: int, user: models.User, parsed: Par
             item.unit = row.values["unit"]
         _mark(db, restaurant_id, "opening", key)
         summary["opening"]["inserted"] += 1
+
+    if parsed.format == "operations":
+        from operations_workbook import apply_operations_extras
+        # Menu prices first; sales and receiving also run here but only need
+        # dishes and items, which already exist. Recipes can attach afterwards.
+        apply_operations_extras(db, restaurant_id, user, parsed, summary)
 
     for row in parsed.ready("recipes"):
         dish_name = row.values["dish_name"]
@@ -387,9 +413,13 @@ def apply_import(db: Session, restaurant_id: int, user: models.User, parsed: Par
 
 def preview_payload(parsed: ParsedWorkbook) -> dict:
     """Owner preview. Includes the cost column because only the owner calls this."""
+    keys = list(SHEETS)
+    if parsed.format == "operations":
+        keys = ["suppliers", "items", "menu", "opening", "recipes", "sales", "receiving"]
     sheets = {}
-    for key in SHEETS:
-        sheets[key] = [
+    cap = 40 if parsed.format == "operations" else None
+    for key in keys:
+        rows = [
             {
                 "row": row.row_number,
                 "status": row.status,
@@ -399,8 +429,21 @@ def preview_payload(parsed: ParsedWorkbook) -> dict:
             for row in parsed.rows
             if row.sheet == key
         ]
-    return {
+        sheets[key] = {
+            "ready_count": sum(1 for row in parsed.rows if row.sheet == key and row.status == "ok"),
+            "error_count": sum(1 for row in parsed.rows if row.sheet == key and row.status == "error"),
+            "skipped_count": sum(1 for row in parsed.rows if row.sheet == key and row.status == "skipped"),
+            "rows": rows[:cap] if cap else rows,
+        } if parsed.format == "operations" else rows
+    payload = {
         "error_count": len(parsed.errors()),
         "ready_count": sum(1 for row in parsed.rows if row.status == "ok"),
+        "skipped_count": sum(1 for row in parsed.rows if row.status == "skipped"),
         "sheets": sheets,
     }
+    if parsed.format == "operations":
+        payload["format"] = "operations"
+        payload["restaurant_name"] = parsed.restaurant_name
+        payload["latest_stock_date"] = parsed.latest_stock_date
+        payload["skipped"] = parsed.skipped_sheets
+    return payload

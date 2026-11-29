@@ -22,6 +22,7 @@ from routers.deps import get_or_create_restaurant
 from routers.eleven_owner import _require_owner
 from services.dish_cost import dish_cost_map
 from services.owner_food_cost import food_cost_cents_for_window
+from services.owner_sales_data import restaurant_has_paid_sales, sales_empty_hint
 from services.owner_prefs import read_month_ledger, read_prefs, write_month_ledger
 from time_utils import utcnow
 
@@ -58,22 +59,24 @@ def money_forecast(db: Session = Depends(get_db), current_user=Depends(auth.get_
         for row in days
     ]
     plates = (data.get("category_breakdown") or [])[:8]
+    has_history = restaurant_has_paid_sales(db, restaurant.id)
     return {
-        "has_sales": bool(points),
+        "has_sales": bool(points) or has_history,
         "points": points,
         "plates_by_dish": [
             {"name": p.get("category") or p.get("name"), "plates": p.get("qty", 0)} for p in plates
         ],
-        "empty": "Need about a week of till sales first.",
+        "empty": sales_empty_hint(has_history),
     }
 
 
 @router.get("/waterfall")
 def money_waterfall(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
     _require_owner(current_user)
+    restaurant = get_or_create_restaurant(db, current_user)
     pnl = owner_pnl_sync(db, current_user)
     if not pnl.get("has_sales"):
-        return {"has_sales": False, "steps": [], "empty": "Starts when the till connects."}
+        return {"has_sales": False, "steps": [], "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id))}
     pay_label = "Pay" if pnl["labor_cents"] > 0 else "Pay (add in Settings)"
     steps = [
         {"label": "Sales", "kes": pnl["revenue_cents"] / 100.0},
@@ -113,8 +116,9 @@ def owner_pnl_sync(db, current_user):
     )
     gross = revenue_cents - food_cost_cents
     net = gross - bills_cents - labor_cents
+    has_history = restaurant_has_paid_sales(db, restaurant.id)
     return {
-        "has_sales": revenue_cents > 0,
+        "has_sales": revenue_cents > 0 or has_history,
         "revenue_cents": revenue_cents,
         "food_cost_cents": food_cost_cents,
         "bills_cents": bills_cents,
@@ -184,12 +188,12 @@ def monthly_pnl(period: str, db: Session = Depends(get_db), current_user=Depends
     )
     return {
         "period": period,
-        "has_sales": revenue > 0,
+        "has_sales": revenue > 0 or restaurant_has_paid_sales(db, restaurant.id),
         "lines": lines,
         "locked": locked,
         "vs_target_pct": round(100 * revenue / target, 1) if target and revenue else None,
         "summary": summary,
-        "empty": "Starts when the till connects.",
+        "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id)),
     }
 
 
@@ -255,7 +259,7 @@ def where_money(db: Session = Depends(get_db), current_user=Depends(auth.get_cur
     restaurant = get_or_create_restaurant(db, current_user)
     pnl = owner_pnl_sync(db, current_user)
     if not pnl.get("has_sales"):
-        return {"has_sales": False, "slices": [], "empty": "Starts when the till connects."}
+        return {"has_sales": False, "slices": [], "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id))}
     rev = pnl["revenue_cents"]
     slices = [
         {"name": "Food", "kes": pnl["food_cost_cents"] / 100},
@@ -319,7 +323,7 @@ def payments_split(db: Session = Depends(get_db), current_user=Depends(auth.get_
             {"name": "Card", "kes": card / 100},
         ],
         "drawer_expected_kes": cash / 100,
-        "empty": "Starts when the till records payment type.",
+        "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id)),
     }
 
 
@@ -442,7 +446,7 @@ def dishes_summary(db: Session = Depends(get_db), current_user=Depends(auth.get_
         if int(m.get("qty_sold") or 0) > 0 and "(demo)" not in (m.get("name") or "").lower()
     ]
     if not sold:
-        return {"has_sales": False, "empty": "Starts when dishes sell on the till."}
+        return {"has_sales": False, "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id))}
     quad = [
         {
             "name": i.get("name"),
@@ -504,7 +508,7 @@ def dishes_summary(db: Session = Depends(get_db), current_user=Depends(auth.get_
         "pareto": pareto.get("items") or [],
         "suggestions": suggestions,
         "delivery_vs_dine": delivery_vs_dine,
-        "freshness": "Live · from your till",
+        "freshness": "Live · from your sales",
         "empty": None,
     }
 
@@ -522,7 +526,11 @@ def sales_heatmap(db: Session = Depends(get_db), current_user=Depends(auth.get_c
         hour = o.created_at.hour
         grid[(dow, hour)] += int(o.total or 0)
     cells = [{"dow": d, "hour": h, "kes": v / 100} for (d, h), v in grid.items()]
-    return {"has_sales": bool(cells), "cells": cells, "empty": "Starts when the till connects."}
+    return {
+        "has_sales": bool(cells) or restaurant_has_paid_sales(db, restaurant.id),
+        "cells": cells,
+        "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id)),
+    }
 
 
 @router.get("/three-month")
@@ -551,7 +559,8 @@ def three_month(db: Session = Depends(get_db), current_user=Depends(auth.get_cur
     if out and out[-1]["month"] == now.strftime("%Y-%m"):
         out[-1]["partial"] = True
         out[-1]["month"] = f"{out[-1]['month']} (partial)"
-    return {"has_sales": any(b["kes"] for b in bars), "bars": out, "average_kes": avg, "empty": "Starts when the till connects."}
+    has = any(b["kes"] for b in bars) or restaurant_has_paid_sales(db, restaurant.id)
+    return {"has_sales": has, "bars": out, "average_kes": avg, "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id))}
 
 
 @router.get("/waste")
@@ -603,7 +612,8 @@ def weekday_profit(db: Session = Depends(get_db), current_user=Depends(auth.get_
             by_dow[o.created_at.weekday()] += int(o.total or 0)
     names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
     bars = [{"day": names[d], "kes": by_dow[d] / 100} for d in range(7)]
-    return {"has_sales": sum(by_dow.values()) > 0, "bars": bars, "empty": "Starts when the till connects."}
+    has = sum(by_dow.values()) > 0 or restaurant_has_paid_sales(db, restaurant.id)
+    return {"has_sales": has, "bars": bars, "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id))}
 
 
 @router.get("/avg-spend")
@@ -617,7 +627,8 @@ def avg_spend(db: Session = Depends(get_db), current_user=Depends(auth.get_curre
             key = o.created_at.date().isocalendar()[:2]
             by_week[str(key)].append(int(o.total or 0))
     points = [{"week": k, "kes": sum(v) / len(v) / 100} for k, v in sorted(by_week.items())[-12:]]
-    return {"has_sales": bool(points), "points": points, "empty": "Starts when the till connects."}
+    has = bool(points) or restaurant_has_paid_sales(db, restaurant.id)
+    return {"has_sales": has, "points": points, "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id))}
 
 
 @router.get("/voids")

@@ -94,9 +94,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // login), which is what sent every Vibanda owner to /dashboard first and only
   // then bounced them to /vibanda.
   const fetchUser = async (accessToken: string): Promise<User | null> => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 12_000);
     try {
       const res = await api.get("/api/v1/auth/me", {
         headers: { Authorization: `Bearer ${accessToken}` },
+        signal: controller.signal,
       });
       setUser(res.data);
       return res.data as User;
@@ -106,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       return null;
     } finally {
+      window.clearTimeout(timer);
       setIsLoading(false);
     }
   };

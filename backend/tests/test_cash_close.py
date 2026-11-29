@@ -16,7 +16,8 @@ def _finish_setup(db, user, restaurant):
     db.commit()
 
 
-CASH = {"cash_counted_kes": 1500, "mpesa_counted_kes": 800, "notes": "all counted"}
+OPEN = {"opening_float_kes": 500, "notes": ""}
+CASH = {"cash_counted_kes": 1500, "mpesa_counted_kes": 800, "register_drawer_kes": 1400, "notes": "all counted"}
 
 
 def test_only_the_accountant_or_manager_closes_cash(client, db_session):
@@ -34,6 +35,7 @@ def test_only_the_accountant_or_manager_closes_cash(client, db_session):
     assert status.status_code == 200, status.text
     assert status.json()["cash_closed"] is False
 
+    assert client.post("/api/v1/store/register/open", headers=_auth(_token(amina)), json=OPEN).status_code == 201
     saved = client.post("/api/v1/store/cash-close", headers=_auth(_token(amina)), json=CASH)
     assert saved.status_code == 201, saved.text
     assert client.post("/api/v1/store/cash-close", headers=_auth(_token(amina)), json=CASH).status_code == 409
@@ -64,5 +66,6 @@ def test_a_manager_who_answered_the_close_question_can_close_cash(client, db_ses
         unlocks="day-close",
     ))
     db_session.commit()
+    assert client.post("/api/v1/store/register/open", headers=_auth(_token(manager)), json=OPEN).status_code == 201
     saved = client.post("/api/v1/store/cash-close", headers=_auth(_token(manager)), json=CASH)
     assert saved.status_code == 201, saved.text

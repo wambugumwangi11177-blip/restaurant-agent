@@ -27,6 +27,9 @@ _ACTOR_ROLE: dict[str, str] = {
     "cost_unknown": "owner",
     "day_close_stock": "stockkeeper",
     "day_close_cash": "controller",
+    "insight": "owner",
+    "register_open": "controller",
+    "register_close": "controller",
 }
 
 _REMINDER_STAGE_COUNT = 4  # immediate, +30m, +2h, next day 09:00 Nairobi
@@ -45,6 +48,9 @@ _TYPE_LABEL: dict[str, str] = {
     "cost_unknown": "Bill amount needed",
     "day_close_stock": "Stock close",
     "day_close_cash": "Cash close",
+    "insight": "What we noticed",
+    "register_open": "Opening float",
+    "register_close": "Drawer count",
 }
 
 
@@ -150,6 +156,11 @@ def approval_detail_bullets(item: dict, viewer: models.User) -> list[str]:
         lines.append("Weekly hours break a team rule.")
     elif kind == "restock":
         lines.append(item.get("headline") or "Restock order")
+    elif kind == "insight":
+        if item.get("approval_insight_why"):
+            lines.append(item["approval_insight_why"])
+        if item.get("approval_insight_suggested"):
+            lines.append(f"Suggested: {item['approval_insight_suggested']}")
     else:
         if item.get("headline"):
             lines.append(item["headline"])
@@ -166,6 +177,8 @@ def _actor_role_for_item(item: dict) -> str:
     custom = item.get("actor_staff_role")
     if custom:
         return str(custom)
+    if item.get("kind") == "insight" and item.get("actor_staff_role"):
+        return str(item["actor_staff_role"])
     return _ACTOR_ROLE.get(item.get("kind") or "", "owner")
 
 

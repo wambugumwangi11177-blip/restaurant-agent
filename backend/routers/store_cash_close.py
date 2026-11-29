@@ -23,6 +23,12 @@ router = APIRouter(prefix="/store", tags=["store"])
 class CashCloseIn(StrictModel):
     cash_counted_kes: float = Field(ge=0)
     mpesa_counted_kes: float = Field(ge=0)
+    register_drawer_kes: float = Field(ge=0)
+    notes: str = ""
+
+
+class RegisterOpenIn(StrictModel):
+    opening_float_kes: float = Field(ge=0)
     notes: str = ""
 
 
@@ -76,12 +82,18 @@ async def cash_close_status(
         .first()
         is not None
     )
+    from services.register_checks import latest_open_float_kes, phase_done
+
     payload = {
         "business_date": day.isoformat(),
         "stock_closed": stock_closed,
         "cash_closed": row is not None,
+        "register_open_done": phase_done(db, restaurant.id, "open", day),
+        "register_close_done": phase_done(db, restaurant.id, "close", day),
+        "opening_float_kes": latest_open_float_kes(db, restaurant.id, day),
         "expected_pending": pending if row is None else row.expected_pending,
         "reminder_time": restaurant.day_close_reminder_time or "22:00",
+        "register_open_reminder_time": restaurant.register_open_reminder_time or "08:00",
     }
     if row is None:
         if expected_cash is not None:
@@ -110,6 +122,10 @@ async def save_cash_close(
     )
     if existing:
         raise HTTPException(status_code=409, detail="Cash for today is already closed.")
+    from services.register_checks import phase_done
+
+    if not phase_done(db, restaurant.id, "open", day):
+        raise HTTPException(status_code=400, detail="Confirm the opening float first.")
     user = db.query(models.User).filter(models.User.id == current_user.id).first()
     expected_cash, pending = _expected_cash_cents(db, restaurant.id, day)
     row = models.DayCashClose(
@@ -125,6 +141,17 @@ async def save_cash_close(
         notes=body.notes.strip(),
     )
     db.add(row)
+    if not phase_done(db, restaurant.id, "close", day):
+        db.add(
+            models.RegisterCheck(
+                restaurant_id=restaurant.id,
+                business_date=day,
+                phase="close",
+                counted_cents=round(body.register_drawer_kes * 100),
+                user_id=user.id,
+                notes=body.notes.strip(),
+            )
+        )
     record_entry(
         db,
         restaurant.id,
@@ -153,3 +180,40 @@ async def save_cash_close(
             url="/eleven",
         )
     return {"status": "reported", "expected_pending": pending}
+
+
+@router.post("/register/open", status_code=201)
+async def register_open(
+    body: RegisterOpenIn,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.get_current_user),
+):
+    _require_cash_access(db, current_user)
+    restaurant = get_or_create_restaurant(db, current_user)
+    from services.register_checks import phase_done
+
+    day = business_today()
+    if phase_done(db, restaurant.id, "open", day):
+        raise HTTPException(status_code=409, detail="Opening float already confirmed today.")
+    user = db.query(models.User).filter(models.User.id == current_user.id).first()
+    row = models.RegisterCheck(
+        restaurant_id=restaurant.id,
+        business_date=day,
+        phase="open",
+        counted_cents=round(body.opening_float_kes * 100),
+        user_id=user.id,
+        notes=body.notes.strip(),
+    )
+    db.add(row)
+    record_entry(
+        db,
+        restaurant.id,
+        user,
+        "register_open_recorded",
+        "register_check",
+        f"{user.email} confirmed today's opening float.",
+        entity_id=None,
+        detail={"business_date": day.isoformat(), "float_kes": body.opening_float_kes},
+    )
+    db.commit()
+    return {"status": "open", "opening_float_kes": body.opening_float_kes}

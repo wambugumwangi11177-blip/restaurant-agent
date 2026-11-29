@@ -29,6 +29,8 @@ def get_restaurant_or_none(db: Session, user: models.User) -> models.Restaurant 
 
 
 def get_or_create_restaurant(db: Session, user: models.User) -> models.Restaurant:
+    if getattr(user, "is_founder", False):
+        raise HTTPException(status_code=403, detail="Founder accounts use the founder console.")
     restaurant = get_restaurant_or_none(db, user)
     if restaurant:
         return restaurant

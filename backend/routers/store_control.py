@@ -1184,7 +1184,22 @@ async def list_approvals(
             **who,
         })
     from services.day_close_reminders import duty_cards_for_viewer
+    from services import store_insights as insight_service
 
+    insight_rows = (
+        db.query(models.StoreInsight)
+        .filter(
+            models.StoreInsight.restaurant_id == restaurant.id,
+            models.StoreInsight.status == "needs_approval",
+        )
+        .order_by(models.StoreInsight.id.desc())
+        .limit(30)
+        .all()
+    )
+    for row in insight_rows:
+        pub = insight_service.insight_public(row, current_user)
+        if pub:
+            events.append(pub)
     events.extend(duty_cards_for_viewer(db, restaurant, current_user))
     events.sort(key=lambda item: item.get("created_at") or "", reverse=True)
     pending = [item for item in events if item.get("status") == "needs_approval"]
@@ -1198,8 +1213,9 @@ async def list_approvals(
     process_due_reminders(db, restaurant.id)
     for item in pending:
         requester = item.get("requester_user_id") or item.get("user_id")
-        if not str(item.get("kind") or "").startswith("day_close"):
-            # Day close has its own 22:00 reminder cadence; no second set here.
+        kind_key = str(item.get("kind") or "")
+        if not kind_key.startswith("day_close") and kind_key not in ("register_open", "register_close"):
+            # Day close + register use their own reminder cadence; no second set here.
             ensure_reminder_row(
                 db,
                 restaurant.id,

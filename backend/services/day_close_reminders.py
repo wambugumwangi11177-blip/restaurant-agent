@@ -186,4 +186,7 @@ def duty_cards_for_viewer(db: Session, restaurant: models.Restaurant, viewer: mo
             "actor_staff_role": "controller",
             "created_at": start_local.astimezone(timezone.utc).replace(tzinfo=None).isoformat(),
         })
+    from services.register_reminders import register_duty_cards
+
+    cards.extend(register_duty_cards(db, restaurant, viewer))
     return cards

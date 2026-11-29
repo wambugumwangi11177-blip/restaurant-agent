@@ -53,7 +53,11 @@ def _theoretical_usage_by_item(db: Session, restaurant_id: int, since) -> dict[i
     rows = (
         db.query(
             models.MenuIngredient.inventory_item_id,
-            func.sum(models.OrderItem.quantity * models.MenuIngredient.quantity_per_serving),
+            func.sum(
+                models.OrderItem.quantity
+                * models.MenuIngredient.quantity_per_serving
+                / func.coalesce(func.nullif(models.MenuIngredient.yield_fraction, 0), 1.0)
+            ),
         )
         .join(models.OrderItem, models.OrderItem.menu_item_id == models.MenuIngredient.menu_item_id)
         .join(models.Order, models.Order.id == models.OrderItem.order_id)
@@ -80,6 +84,8 @@ def _actual_usage_by_item(db: Session, restaurant_id: int, since) -> dict[int, f
         .filter(
             models.InventoryItem.restaurant_id == restaurant_id,
             models.StockMovement.movement_type == models.StockMovementType.OUT,
+            # Moving stock between store zones is not usage.
+            func.coalesce(models.StockMovement.reason, "") != "moved",
             models.StockMovement.created_at >= since,
         )
         .group_by(models.StockMovement.inventory_item_id)

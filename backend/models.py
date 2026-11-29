@@ -176,6 +176,8 @@ class User(Base):
     # user simply falls back to that same default next request rather than
     # erroring — see deps.py.
     active_restaurant_id = Column(Integer, ForeignKey("restaurants.id"), nullable=True)
+    # LEVIII platform founder (developer console) — not a restaurant owner login.
+    is_founder = Column(Boolean, default=False, nullable=False, server_default="0")
 
     tenant = relationship("Tenant", back_populates="users")
 
@@ -210,6 +212,7 @@ class Restaurant(Base):
     restock_routing_mode = Column(String, nullable=False, default="owner_approves", server_default="owner_approves")
     # Local time (Africa/Nairobi) when store + cash close reminders start, e.g. 22:00.
     day_close_reminder_time = Column(String, nullable=False, default="22:00", server_default="22:00")
+    register_open_reminder_time = Column(String, nullable=False, default="08:00", server_default="08:00")
     # JSON map inventory_item_id -> max staple order quantity (no KES caps on store screens).
     staple_caps_json = Column(Text, nullable=False, default="{}", server_default="{}")
 
@@ -1914,8 +1917,11 @@ class ClientError(Base):
     message = Column(Text, nullable=False)
     status_code = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=utcnow, nullable=False)
+    resolved_at = Column(DateTime, nullable=True)
+    resolved_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
 
-    user = relationship("User")
+    user = relationship("User", foreign_keys=[user_id])
+    resolved_by = relationship("User", foreign_keys=[resolved_by_user_id])
 
     __table_args__ = (
         Index("ix_client_errors_restaurant_created", "restaurant_id", "created_at"),
@@ -2173,6 +2179,45 @@ class DayCashClose(Base):
     status = Column(String, nullable=False, default="reported")
     created_at = Column(DateTime, default=utcnow, nullable=False)
     notes = Column(Text, nullable=False, default="", server_default="")
+
+
+class StoreInsight(Base):
+    """What we noticed — human approval before any change is applied."""
+    __tablename__ = "store_insights"
+
+    id = Column(Integer, primary_key=True, index=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id"), nullable=False, index=True)
+    insight_type = Column(String, nullable=False)
+    touches_money = Column(Boolean, nullable=False, default=False, server_default="0")
+    actor_staff_role = Column(String, nullable=False, default="owner", server_default="owner")
+    status = Column(String, nullable=False, default="needs_approval")
+    noticed = Column(Text, nullable=False)
+    why_it_matters = Column(Text, nullable=False, default="", server_default="")
+    suggested_change = Column(Text, nullable=False, default="", server_default="")
+    action_json = Column(Text, nullable=False, default="{}", server_default="{}")
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    decided_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    decided_at = Column(DateTime, nullable=True)
+    applied_at = Column(DateTime, nullable=True)
+    owner_note = Column(Text, nullable=False, default="", server_default="")
+
+
+class RegisterCheck(Base):
+    """Opening float and closing drawer count — not visible to storekeepers."""
+    __tablename__ = "register_checks"
+
+    id = Column(Integer, primary_key=True, index=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id"), nullable=False, index=True)
+    business_date = Column(Date, nullable=False, index=True)
+    phase = Column(String, nullable=False)  # open | close
+    counted_cents = Column(Integer, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    notes = Column(Text, nullable=False, default="", server_default="")
+
+    __table_args__ = (
+        Index("ix_register_checks_restaurant_date_phase", "restaurant_id", "business_date", "phase", unique=True),
+    )
 
 
 def _immutable_change(target, allowed: set[str]) -> None:

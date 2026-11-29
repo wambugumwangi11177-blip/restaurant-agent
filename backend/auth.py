@@ -168,6 +168,14 @@ def get_pin_hash(pin: str) -> str:
     return pwd_context.hash(pin)
 
 
+def login_token_data(user: "models.User") -> dict:
+    return {
+        "sub": user.email,
+        "ver": user.token_version or 0,
+        "founder": bool(getattr(user, "is_founder", False)),
+    }
+
+
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     to_encode = data.copy()
     expire = utcnow() + (

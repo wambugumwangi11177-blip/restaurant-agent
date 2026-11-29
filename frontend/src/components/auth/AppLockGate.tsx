@@ -34,7 +34,7 @@ export default function AppLockGate({ children }: { children: React.ReactNode })
   // Logged-in users must leave / and /login even when the lock overlay blocks {children} (Home never mounts).
   useEffect(() => {
     if (isLoading || !user) return;
-    const dest = homeFor(user.tenant_name, user.staff_role);
+    const dest = homeFor(user.tenant_name, user.staff_role, { isFounder: user.is_founder });
     if (pathname === dest) return;
     if (pathname === "/login" && isPublic) {
       if (isLeviiiStoreClient()) window.location.replace(dest);
@@ -67,7 +67,7 @@ export default function AppLockGate({ children }: { children: React.ReactNode })
       void logout();
       return;
     }
-    if (user.must_change_password || !user.has_pin) {
+    if (user.is_founder || user.must_change_password || !user.has_pin) {
       setLocked(false);
       return;
     }
@@ -75,7 +75,7 @@ export default function AppLockGate({ children }: { children: React.ReactNode })
   }, [user, isPublic, logout]);
 
   useEffect(() => {
-    if (isPublic || !user?.has_pin || user.must_change_password) return;
+    if (isPublic || user?.is_founder || !user?.has_pin || user.must_change_password) return;
 
     const onVis = () => {
       if (document.visibilityState === "visible") lock();
@@ -117,7 +117,7 @@ export default function AppLockGate({ children }: { children: React.ReactNode })
     return <div className="min-h-dvh bg-[var(--bg)] text-[var(--text-muted)]" />;
   }
 
-  if (!user.must_change_password && !user.has_pin) {
+  if (!user.is_founder && !user.must_change_password && !user.has_pin) {
     return (
       <SetPinScreen
         displayName={user.display_name ?? user.email}

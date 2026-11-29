@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import api from "@/lib/api";
 import ApprovalCard from "@/components/approvals/ApprovalCard";
 
@@ -12,7 +12,7 @@ export default function StoreRequestsPage() {
   const [inbox, setInbox] = useState<InboxItem[]>([]);
   const [error, setError] = useState("");
 
-  useEffect(() => {
+  const load = useCallback(() => {
     Promise.all([
       api.get<{ items: Req[] }>("/api/v1/store/my-requests"),
       api.get<{ pending: InboxItem[] }>("/api/v1/store/approval-inbox"),
@@ -24,6 +24,10 @@ export default function StoreRequestsPage() {
       .catch(() => setError("Requests could not be loaded."));
   }, []);
 
+  useEffect(() => {
+    load();
+  }, [load]);
+
   return (
     <div className="space-y-3">
       <h1 className="text-lg font-semibold">My requests</h1>
@@ -32,7 +36,7 @@ export default function StoreRequestsPage() {
         <ul className="space-y-3">
           {inbox.map((row) => (
             <li key={`${row.kind}-${row.id}`}>
-              <ApprovalCard item={row} />
+              <ApprovalCard item={row} onResolved={load} />
             </li>
           ))}
         </ul>

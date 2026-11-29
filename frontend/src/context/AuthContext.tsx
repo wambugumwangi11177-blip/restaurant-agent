@@ -42,6 +42,7 @@ interface User {
   has_pin?: boolean;
   display_name?: string | null;
   password_auth_valid?: boolean;
+  is_founder?: boolean;
 }
 
 interface AuthContextType {

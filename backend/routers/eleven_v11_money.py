@@ -653,7 +653,13 @@ def voids_by_staff(db: Session = Depends(get_db), current_user=Depends(auth.get_
 def supplier_prices(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
     _require_owner(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
-    items = db.query(models.InventoryItem).filter(models.InventoryItem.restaurant_id == restaurant.id).limit(12).all()
+    items = (
+        db.query(models.InventoryItem)
+        .filter(models.InventoryItem.restaurant_id == restaurant.id)
+        .order_by(models.InventoryItem.id)
+        .limit(12)
+        .all()
+    )
     lines = []
     for i in items:
         if not i.cost_per_unit:

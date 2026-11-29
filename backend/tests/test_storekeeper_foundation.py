@@ -12,7 +12,7 @@ from time_utils import utcnow
 
 
 def _token(user):
-    return auth.create_access_token({"sub": user.email, "ver": user.token_version or 0})
+    return auth.create_access_token(auth.login_token_data(user))
 
 
 def _auth(token):

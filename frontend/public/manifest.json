@@ -1,7 +1,7 @@
 {
     "name": "LEVIII",
     "short_name": "LEVIII",
-    "description": "Owner and store operations for Eleven",
+    "description": "Owner and store operations for your restaurant",
     "start_url": "/eleven",
     "display": "standalone",
     "background_color": "#2B1D16",

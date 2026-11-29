@@ -22,7 +22,7 @@ const spaceGrotesk = Space_Grotesk({
 
 export const metadata: Metadata = {
   title: "LEVIII",
-  description: "Owner and store operations for Eleven",
+  description: "Owner and store operations for your restaurant",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,

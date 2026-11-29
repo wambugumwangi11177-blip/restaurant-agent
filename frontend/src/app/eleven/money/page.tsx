@@ -24,7 +24,18 @@ import {
 import HeatmapGrid from "@/components/eleven/charts/HeatmapGrid";
 
 export default function ElevenMoneyPage() {
-  const { data: today } = useOwnerGet<{ sales_kes: number; cash_expected_kes: number; has_sales: boolean; empty?: string }>("/api/v1/eleven/money/today", []);
+  const {
+    data: today,
+    error: todayError,
+    loading: todayLoading,
+  } = useOwnerGet<{
+    sales_kes: number;
+    cash_expected_kes: number;
+    has_sales: boolean;
+    has_sales_history?: boolean;
+    week_sales_kes?: number;
+    empty?: string;
+  }>("/api/v1/eleven/money/today", []);
   const { data: series } = useOwnerGet("/api/v1/eleven/money/series/sales?days=30", []);
   const { data: forecast } = useOwnerGet("/api/v1/eleven/money/forecast", []);
   const { data: waterfall } = useOwnerGet("/api/v1/eleven/money/waterfall", []);
@@ -48,17 +59,30 @@ export default function ElevenMoneyPage() {
   const lowest = afterBills.reduce<{ day: string; after_bills_kes: number } | null>((m, p) => (m == null || p.after_bills_kes < m.after_bills_kes ? p : m), null);
   const goalPct = goals?.progress_pct ?? null;
 
+  const showWeek = !today?.has_sales && (today?.week_sales_kes ?? 0) > 0;
+  const soldHeadline = today?.has_sales
+    ? formatKes(today.sales_kes)
+    : showWeek
+      ? formatKes(today!.week_sales_kes!)
+      : todayLoading
+        ? "…"
+        : "—";
+  const soldCaption = today?.has_sales ? "sold today" : showWeek ? "sold · last 7 days" : "sold";
+
   return (
     <OwnerShell title="Money">
       <div className="owner-premium-stack">
+        {todayError && <p className="text-sm text-red-300">{todayError}</p>}
         <section className="owner-glass-panel space-y-1 px-4 py-3">
-          <p className="text-xs uppercase tracking-wide text-zinc-400">Today</p>
-          <p className="text-xl text-zinc-50">{today?.has_sales ? formatKes(today.sales_kes) : "—"} sold</p>
+          <p className="text-xs uppercase tracking-wide text-zinc-400">Sales</p>
+          <p className="text-xl text-zinc-50">
+            {soldHeadline} {soldCaption}
+          </p>
           <p className="text-sm text-zinc-300">
-            Cash you should have at close: {today?.has_sales ? formatKes(today.cash_expected_kes) : today?.empty}
+            Cash you should have at close: {today?.has_sales ? formatKes(today.cash_expected_kes) : today?.empty || "—"}
             {(today as { cash_expected_note?: string })?.cash_expected_note ? ` — ${(today as { cash_expected_note?: string }).cash_expected_note}` : ""}
           </p>
-          <p className="text-[11px] uppercase tracking-wide text-zinc-500">Live · from your till</p>
+          <p className="text-[11px] uppercase tracking-wide text-zinc-500">Live · from paid tickets and imports</p>
         </section>
 
         <SectionHead q="Is money coming in?" hint="Sales over time, and how this week compares." />

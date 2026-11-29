@@ -53,7 +53,7 @@ export function SalesLineBlock({ data }: { data: { points?: { day: string; reven
       freshness="Live · from your till"
       detailHref={has ? "/eleven/money/sales" : undefined}
       hasData={has}
-      emptyHint={data?.empty ?? "Starts when the till connects."}
+      emptyHint={data?.empty ?? "No sales recorded yet."}
     >
       <ResponsiveContainer width="100%" height={180}>
         <LineChart data={pts} margin={{ top: 16, right: 12, left: 0, bottom: 0 }}>
@@ -85,7 +85,7 @@ export function WeekBarsBlock({ data }: { data: { has_sales?: boolean; this_week
       why="Same rule as the 30-day line: red if down more than 15%, amber if down 5–15%."
       freshness="Live · from your till"
       hasData={has}
-      emptyHint={data?.empty ?? "Starts when the till connects."}
+      emptyHint={data?.empty ?? "No sales recorded yet."}
     >
       <ResponsiveContainer width="100%" height={150}>
         <BarChart data={[{ name: "Last week", kes: lastW }, { name: "This week", kes: thisW }]} margin={{ top: 20, right: 8, left: 8, bottom: 0 }}>
@@ -180,7 +180,7 @@ export function WaterfallBlock({ data, hrefDetail = true }: { data: { steps?: St
       freshness="As entered · includes costs entered so far"
       detailHref={has && hrefDetail ? "/eleven/money/pnl" : undefined}
       hasData={has}
-      emptyHint={data?.empty ?? "Starts when the till connects."}
+      emptyHint={data?.empty ?? "No sales recorded yet."}
     >
       <ResponsiveContainer width="100%" height={200}>
         <BarChart data={rows} margin={{ top: 20, right: 8, left: 0, bottom: 0 }}>
@@ -317,7 +317,7 @@ export function WeekPairedDetailBlock({
       why="Shows which day moved the week verdict, not only the two weekly totals."
       freshness="Live · from your till"
       hasData={has}
-      emptyHint={data?.empty ?? "Starts when the till connects."}
+      emptyHint={data?.empty ?? "No sales recorded yet."}
     >
       <ResponsiveContainer width="100%" height={180}>
         <BarChart data={paired} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>

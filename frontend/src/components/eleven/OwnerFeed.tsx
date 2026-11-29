@@ -140,12 +140,29 @@ export function useOwnerFeed() {
     const response = await api.get("/api/v1/store/approvals", {
       headers: { "Cache-Control": "no-cache" },
       params: { _: Date.now() },
+      timeout: 25_000,
     });
     setData(response.data);
   }
 
   useEffect(() => {
-    refresh().catch(() => setError("The feed could not be loaded."));
+    let cancel = false;
+    setError("");
+    refresh()
+      .catch(() => {
+        if (!cancel) {
+          setError("The feed could not be loaded.");
+          setData({
+            pending: [],
+            events: [],
+            bill_reminders: [],
+            attention: { count: 0, sentence: "Feed unavailable — try again shortly." },
+          });
+        }
+      });
+    return () => {
+      cancel = true;
+    };
   }, [pathname]);
 
   return { data, error, refresh, setError };

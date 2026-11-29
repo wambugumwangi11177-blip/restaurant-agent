@@ -48,21 +48,23 @@ export default function ElevenHomePage() {
   const waiting = (data?.events ?? []).filter((e) => e.approval_card_title?.toLowerCase().includes("waiting"));
 
   const showSetup = setup && !setup.all_done && (!today?.has_sales || pending.length === 0);
+  const feedReady = Boolean(data);
 
   return (
     <OwnerShell title="Home">
-      {!data && !error && <p className="text-sm text-zinc-400">Loading…</p>}
       {error && <p className="text-sm text-red-300">{error}</p>}
-      {data && (
-        <div className="owner-premium-stack">
+      {!feedReady && !error && <p className="text-sm text-zinc-500">Loading decisions…</p>}
+      <div className="owner-premium-stack">
           <div className="owner-glass-panel flex flex-wrap items-baseline justify-between gap-2 px-4 py-3">
             <TodaySummary today={today} />
           </div>
 
           <h2 className="owner-label">Needs you</h2>
-          {pending.length === 0 ? (
+          {!feedReady ? (
+            <p className="text-sm text-zinc-400">Loading what needs you…</p>
+          ) : pending.length === 0 ? (
             <p className="text-sm text-zinc-400">
-              {data.attention?.sentence || "Nothing needs you right now."}
+              {data?.attention?.sentence || "Nothing needs you right now."}
             </p>
           ) : (
             <ul className="space-y-3">
@@ -80,7 +82,7 @@ export default function ElevenHomePage() {
             </ul>
           )}
 
-          {waiting.length > 0 && (
+          {feedReady && waiting.length > 0 && (
             <>
               <h2 className="owner-label mt-4">Waiting on others</h2>
               <ul className="space-y-2 text-sm text-zinc-300">
@@ -111,7 +113,6 @@ export default function ElevenHomePage() {
             </>
           )}
         </div>
-      )}
     </OwnerShell>
   );
 }

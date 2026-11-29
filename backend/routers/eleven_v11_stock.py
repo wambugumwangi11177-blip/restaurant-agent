@@ -15,6 +15,7 @@ from database import get_db
 from routers.deps import get_or_create_restaurant
 from routers.eleven_outcomes import owner_handover_timeline
 from routers.eleven_owner import _require_owner
+from services.owner_sales_data import restaurant_has_inventory
 from services.prep_suggest import prep_for_today
 from time_utils import utcnow
 
@@ -25,7 +26,10 @@ router = APIRouter(prefix="/eleven/stock", tags=["eleven-stock-v11"])
 def stock_levels(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
     _require_owner(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
-    preds = get_inventory_predictions(db, restaurant.id).get("predictions") or []
+    try:
+        preds = get_inventory_predictions(db, restaurant.id).get("predictions") or []
+    except (TypeError, ValueError):
+        preds = []
     rows = []
     for p in preds[:30]:
         days = p.get("days_until_depletion")
@@ -46,7 +50,32 @@ def stock_levels(db: Session = Depends(get_db), current_user=Depends(auth.get_cu
                 "status": status,
             }
         )
-    return {"has_data": bool(rows), "rows": rows, "empty": "Starts when Jack counts stock."}
+    if not rows and restaurant_has_inventory(db, restaurant.id):
+        items = (
+            db.query(models.InventoryItem)
+            .filter(models.InventoryItem.restaurant_id == restaurant.id)
+            .order_by(models.InventoryItem.item_name)
+            .limit(30)
+            .all()
+        )
+        for item in items:
+            rows.append(
+                {
+                    "name": item.item_name,
+                    "on_hand": item.quantity,
+                    "par": item.par_level or item.low_stock_threshold,
+                    "unit": item.unit,
+                    "days_left": None,
+                    "days_label": "on hand",
+                    "status": "green",
+                }
+            )
+    has_inv = restaurant_has_inventory(db, restaurant.id)
+    return {
+        "has_data": bool(rows),
+        "rows": rows,
+        "empty": "No stock items on file yet." if not has_inv else "Stock is on file — usage trends appear after kitchen moves.",
+    }
 
 
 @router.get("/reorder")

@@ -41,7 +41,7 @@ function Dial({ label, plain, value, band, max, verdict }: { label: string; plai
 }
 
 export default function MonthlyPnlPage() {
-  const period = new Date().toISOString().slice(0, 7);
+  const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
   const [data, setData] = useState<{ lines?: Line[]; summary?: string; locked?: boolean } | null>(null);
 
   useEffect(() => {
@@ -87,6 +87,15 @@ export default function MonthlyPnlPage() {
   return (
     <OwnerShell title="Full P&L">
       <div className="space-y-3">
+        <label className="owner-glass-panel flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 text-sm text-zinc-300">
+          Month
+          <input
+            type="month"
+            value={period}
+            onChange={(e) => setPeriod(e.target.value)}
+            className="min-h-10 rounded-xl border border-white/15 bg-black/30 px-3 text-zinc-100"
+          />
+        </label>
         <ExplainedCard
           title="This month so far"
           headline={has ? `You kept ${formatKes(net?.kes)} of ${formatKes(sales?.kes)}` : undefined}

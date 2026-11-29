@@ -25,7 +25,8 @@ Restaurant users and Eleven owners get **403** on every route below.
 | GET | `/restaurants/{restaurant_id}/import-runs` | Import audit log for that restaurant |
 | GET | `/import/template` | Download `.xlsx` template |
 | POST | `/restaurants/{restaurant_id}/import/preview` | Multipart file → preview JSON |
-| POST | `/restaurants/{restaurant_id}/import/confirm` | Multipart file → apply import for **that** `restaurant_id` only |
+| POST | `/restaurants/{restaurant_id}/import/confirm` | Multipart file → **202** with `{ job_id, status }`; import runs in background |
+| GET | `/restaurants/{restaurant_id}/import/jobs/{job_id}` | Poll until `status` is `done` or `failed` (result fields match former sync response on success) |
 
 Imports write `import_runs` and respect the same workbook format as Eleven owner import (`eleven_import`).
 

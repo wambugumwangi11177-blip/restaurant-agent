@@ -241,8 +241,20 @@ def test_platform_import_fills_a_new_restaurant_and_leaves_eleven_alone(client, 
         headers=headers,
         files={"file": ("aviary.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
     )
-    assert confirmed.status_code == 200, confirmed.text
-    sheets = confirmed.json()["sheets"]
+    assert confirmed.status_code == 202, confirmed.text
+    job_id = confirmed.json()["job_id"]
+    status = None
+    for _ in range(120):
+        polled = client.get(
+            f"/api/v1/admin/platform/restaurants/{restaurant_id}/import/jobs/{job_id}",
+            headers=headers,
+        )
+        assert polled.status_code == 200, polled.text
+        status = polled.json()
+        if status["status"] in ("done", "failed"):
+            break
+    assert status is not None and status["status"] == "done", status
+    sheets = status["sheets"]
     assert sheets["suppliers"]["inserted"] == 2
     assert sheets["items"]["inserted"] == 2
     assert sheets["menu"]["inserted"] == 2
@@ -282,8 +294,19 @@ def test_platform_import_fills_a_new_restaurant_and_leaves_eleven_alone(client, 
         headers=headers,
         files={"file": ("aviary.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
     )
-    assert again.status_code == 200, again.text
-    again_sheets = again.json()["sheets"]
+    assert again.status_code == 202, again.text
+    again_id = again.json()["job_id"]
+    again_status = None
+    for _ in range(120):
+        polled = client.get(
+            f"/api/v1/admin/platform/restaurants/{restaurant_id}/import/jobs/{again_id}",
+            headers=headers,
+        )
+        again_status = polled.json()
+        if again_status["status"] in ("done", "failed"):
+            break
+    assert again_status is not None and again_status["status"] == "done"
+    again_sheets = again_status["sheets"]
     assert again_sheets["menu"]["inserted"] == 0
     assert again_sheets["sales"]["skipped"] == 2
     assert db_session.query(models.Order).filter_by(restaurant_id=restaurant_id).count() == 2

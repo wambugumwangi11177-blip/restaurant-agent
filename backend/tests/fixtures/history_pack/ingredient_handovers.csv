@@ -1,3 +1,4 @@
-Service date,Handover id,Issued by,Accepted by,Ingredient,Quantity,Unit,From zone
-2026-09-01,H-001,Mumo A.,Chef Lina,Green papaya,145,g,Main store
-2026-09-01,H-001,Mumo A.,Chef Lina,Smirnoff Red,45,ml,Main store
+service_date,batch_id,sku,offering,ingredient_id,ingredient,unit,recipe_qty_per_unit,units_prepared,recipe_batch_qty,raw_issued_qty,prep_trim_qty,received_by_station_qty,actual_qty_per_unit,variance_per_unit,source,stock_key,issue_note,station,issued_by,accepted_by,weighted_kes_per_buy_unit,issued_food_kes,latest_grn,invoice_or_water_bill,ingredient_basis
+2026-09-01,B-260901-B369,B369,Basil Caprioska — Glass,smir,Smirnoff Red,ml,45,2,90,88.53,0,88.53,44.265,-0.735,Jua Cellar Merchants,260901-smir,X-260901-B369,Bar,Mumo A.,Barasa T.,2593.44,229.5972432,GR-P-260901,INV-P-260901,Menu ingredient or named component
+2026-09-01,B-260901-B369,B369,Basil Caprioska — Glass,papaya,Green papaya,g,70,2,140,145,5,145,72.5,2.5,Mtoni Produce Co.,260901-papaya,X-260901-B369,Bar,Mumo A.,Barasa T.,140,20.3,GR-OPEN-P-260831,INV-OPEN-P-260831,Menu ingredient or named component
+2026-09-02,B-260902-B120,B120,Grilled chicken plate,chkn,Chicken breast,kg,0.25,4,1,0.98,0.02,0.98,0.245,0,Kenchic,260902-chkn,X-260902-B120,Kitchen,Mumo A.,Chef Lina,890,240.5,GR-A-260902,INV-A-260902,Menu ingredient or named component

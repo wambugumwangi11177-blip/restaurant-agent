@@ -1,4 +1,4 @@
-Service date,Expense id,Expense name,Expense KES,Quantity,Category
-2026-09-01,E-0901,Rent accrual,48000,0.033333,rent
-2026-09-02,E-0902,Rent accrual,48000,0.033333,rent
-2026-09-03,E-0903,Water accrual,1200,0.033333,utility
+service_date,expense_id,code,category,cost_group,quantity,unit,rate_kes,expense_kes,document_id
+2026-09-01,E-260901-CHEF,CHEF,Kitchen payroll,Labour,0.0333333333,month,29000,966.6666666667,CHEF-2026-09
+2026-09-02,E-260902-RENT,RENT,Rent,Occupancy,0.0333333333,month,48000,1600,RENT-2026-09
+2026-09-03,E-260903-WATER,WATER,Water,Utility,0.0333333333,month,3600,120,WATER-2026-09

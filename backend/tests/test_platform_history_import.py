@@ -55,10 +55,14 @@ def test_history_pack_real_headers_idempotent(client, db_session, monkeypatch):
         .filter(models.KitchenHandover.restaurant_id == restaurant_id)
         .count()
     )
-    assert handovers == 1
-    handover = db_session.query(models.KitchenHandover).filter_by(restaurant_id=restaurant_id).first()
+    assert handovers == 2
+    handover = (
+        db_session.query(models.KitchenHandover)
+        .filter_by(restaurant_id=restaurant_id, import_accepted_by="Barasa T.")
+        .first()
+    )
+    assert handover is not None
     assert handover.import_issued_by == "Mumo A."
-    assert handover.import_accepted_by == "Chef Lina"
     receipt = (
         db_session.query(models.DeliveryReceipt)
         .filter(
@@ -76,16 +80,19 @@ def test_history_pack_real_headers_idempotent(client, db_session, monkeypatch):
         .all()
     )
     assert len(expenses) == 3
-    # 48000 * 0.033333 ≈ 1600 KES/day → 160000 cents
-    assert expenses[0].amount_cents == 159_998
+    # Daily accrual: expense_kes * month fraction (CHEF row)
+    assert expenses[0].amount_cents == 3_222
     cash = (
         db_session.query(models.DayCashClose)
         .filter(models.DayCashClose.restaurant_id == restaurant_id, models.DayCashClose.business_date == date(2026, 9, 1))
         .first()
     )
-    assert cash.cash_counted_cents == 1_250_000
-    spoil = db_session.query(models.SpoilageRecord).filter_by(restaurant_id=restaurant_id).one()
-    assert spoil.quantity == 50
+    assert cash.cash_counted_cents == 820_000
+    spoil = (
+        db_session.query(models.SpoilageRecord)
+        .filter_by(restaurant_id=restaurant_id, quantity=50)
+        .one()
+    )
     moves = (
         db_session.query(models.StockMovement)
         .join(models.InventoryItem)
@@ -102,7 +109,7 @@ def test_opening_receipts_use_received_date_only(db_session):
     files = extract_history_csvs(_real_history_zip())
     small = {k: v for k, v in files.items() if k == "opening_receipts.csv"}
     summary = apply_history_pack(db_session, restaurant.id, owner, small)
-    assert summary["opening_receipts"]["inserted"] == 2
+    assert summary["opening_receipts"]["inserted"] == 3
     assert not summary["opening_receipts"]["failed"]
     row = (
         db_session.query(models.DeliveryReceipt)

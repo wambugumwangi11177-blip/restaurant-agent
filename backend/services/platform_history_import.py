@@ -272,9 +272,10 @@ def _import_expenses(
                 models.RestaurantExpense(
                     restaurant_id=restaurant_id,
                     business_date=biz,
-                    label=_field(row, "expense_name", "expense_id", "label", "description") or "Expense",
+                    label=_field(row, "expense_id", "code", "expense_name", "label", "description")
+                    or "Expense",
                     amount_cents=amount or 0,
-                    category=_field(row, "category", "type"),
+                    category=_field(row, "category", "cost_group", "type"),
                     record_source="import",
                     user_id=user.id,
                     created_at=created,
@@ -294,7 +295,7 @@ def _import_handovers(
         raise ValueError("Restaurant not found")
     grouped: dict[str, list[tuple[int, dict[str, str]]]] = defaultdict(list)
     for offset, row in enumerate(rows, start=2):
-        hid = _field(row, "handover_id", "id") or f"row-{offset}"
+        hid = _field(row, "batch_id", "handover_id", "issue_note", "id") or f"row-{offset}"
         grouped[hid].append((offset, row))
 
     for hid, lines in grouped.items():
@@ -324,7 +325,9 @@ def _import_handovers(
         db.flush()
         for _offset, row in lines:
             item_name = _field(row, "ingredient", "ingredient_id", "item_name", "ingredient_name")
-            qty = _number(_field(row, "quantity", "qty"))
+            qty = _number(
+                _field(row, "raw_issued_qty", "received_by_station_qty", "quantity", "qty")
+            )
             if not item_name or qty is None:
                 continue
             item = _ensure_item(db, restaurant_id, item_name, _field(row, "unit"))
@@ -361,16 +364,16 @@ def _import_production(
             if _key_taken(db, restaurant_id, "history_production", key):
                 part["skipped"] += 1
                 continue
-            portions = _number(_field(row, "portions", "quantity", "qty")) or 0.0
+            portions = _number(_field(row, "units_prepared", "portions", "quantity", "qty")) or 0.0
             created = _event_timestamp(row, biz)
             db.add(
                 models.KitchenProductionBatch(
                     restaurant_id=restaurant_id,
                     business_date=biz,
                     batch_name=_field(row, "batch_id", "batch_name", "batch"),
-                    dish_name=_field(row, "dish_name", "dish", "menu offering"),
+                    dish_name=_field(row, "offering", "dish_name", "dish", "menu offering"),
                     portions=portions,
-                    notes=_field(row, "notes"),
+                    notes=_field(row, "issued_note", "notes", "first_till_line"),
                     record_source="import",
                     created_by_user_id=user.id,
                     created_at=created,
@@ -386,7 +389,7 @@ def _import_invoices(db: Session, restaurant_id: int, rows: list[dict[str, str]]
     for offset, row in enumerate(rows, start=2):
         try:
             grn = _field(row, "grn_reference", "grn_id", "grn")
-            inv = _field(row, "supplier_invoice_id", "invoice_reference", "invoice_id", "invoice")
+            inv = _field(row, "invoice_id", "supplier_invoice_id", "invoice_reference", "invoice")
             key = _natural_key(row, [grn, inv])
             if _key_taken(db, restaurant_id, "history_invoices", key):
                 part["skipped"] += 1
@@ -507,6 +510,33 @@ def _import_daily_store(
                     counted_qty=qty,
                 )
             )
+            spoiled = _number(_field(row, "spoiled_qty", "spoilage_qty"))
+            spoil_kes = _number(_field(row, "spoilage_kes", "store_spoilage_kes"))
+            if spoiled is not None and spoiled > 0:
+                spoil_key = f"{key}:{item_name.lower()}:{spoiled}"
+                if not _key_taken(db, restaurant_id, "history_spoilage", spoil_key):
+                    note = "Imported history"
+                    if spoil_kes is not None:
+                        note = f"Imported history — KES {spoil_kes:g}"
+                    db.add(
+                        models.SpoilageRecord(
+                            restaurant_id=restaurant_id,
+                            user_id=user.id,
+                            chef_id=None,
+                            inventory_item_id=item.id,
+                            item_name=item_name,
+                            quantity=spoiled,
+                            unit=_field(row, "unit", "store_unit") or "",
+                            zone_name="Store",
+                            reason_code="import",
+                            reason_text=note,
+                            photo_storage_key=IMPORT_PHOTO_KEY,
+                            photo_content_type=IMPORT_PHOTO_TYPE,
+                            record_source="import",
+                            created_at=created,
+                        )
+                    )
+                    _mark(db, restaurant_id, "history_spoilage", spoil_key)
         _mark(db, restaurant_id, "history_daily_store", key)
         part["inserted"] += 1
 
@@ -524,8 +554,36 @@ def _import_day_totals(
                 part["skipped"] += 1
                 continue
             created = _event_timestamp(row, biz)
-            cash = _kes_to_cents(_number(_field(row, "cash_counted_kes", "cash counted kes", "cash_kes", "till_cash"))) or 0
-            mpesa = _kes_to_cents(_number(_field(row, "mpesa_counted_kes", "m-pesa_counted_kes", "mpesa_kes"))) or 0
+            cash = (
+                _kes_to_cents(
+                    _number(
+                        _field(
+                            row,
+                            "cash_counted_kes",
+                            "gross_till_kes",
+                            "model_net_sales_kes",
+                            "cash counted kes",
+                            "cash_kes",
+                            "till_cash",
+                        )
+                    )
+                )
+                or 0
+            )
+            mpesa = (
+                _kes_to_cents(
+                    _number(
+                        _field(
+                            row,
+                            "mpesa_counted_kes",
+                            "payment_fees_kes",
+                            "m-pesa_counted_kes",
+                            "mpesa_kes",
+                        )
+                    )
+                )
+                or 0
+            )
             existing = (
                 db.query(models.DayCashClose)
                 .filter(
@@ -548,7 +606,9 @@ def _import_day_totals(
                     )
                 )
             spoil_item = _field(row, "spoiled_ingredient", "ingredient", "spoilage_item", "item_name")
-            spoil_qty = _number(_field(row, "spoiled_qty", "spoilage_qty", "quantity"))
+            spoil_qty = _number(
+                _field(row, "spoiled_qty", "discard_units", "spoilage_qty", "quantity")
+            )
             spoil_kes = _number(_field(row, "store_spoilage_kes", "store spoilage kes", "spoilage_kes"))
             if (spoil_item or spoil_kes) and spoil_qty is not None and spoil_qty > 0:
                 label = spoil_item or "Store spoilage"

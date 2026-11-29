@@ -24,7 +24,7 @@ from starlette.responses import JSONResponse
 
 logger = logging.getLogger("uvicorn")
 
-MAX_REQUEST_BODY_BYTES = int(os.getenv("MAX_REQUEST_BODY_BYTES", str(1 * 1024 * 1024)))
+MAX_REQUEST_BODY_BYTES = int(os.getenv("MAX_REQUEST_BODY_BYTES", str(15 * 1024 * 1024)))
 
 _TOO_LARGE = JSONResponse({"detail": "Request body too large"}, status_code=413)
 

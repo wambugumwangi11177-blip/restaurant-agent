@@ -20,11 +20,10 @@ _PERIODS = {"today": None, "7d": timedelta(days=7), "30d": timedelta(days=30)}
 
 
 def _require_owner(user: models.User) -> None:
-    if user.role != models.Role.ADMIN or user.staff_role != models.StaffRole.OWNER:
+    if user.role not in (models.Role.ADMIN, models.Role.SUPERADMIN):
         raise HTTPException(status_code=403, detail="Owner access only.")
-    tenant = (user.tenant.name or "").strip().lower()
-    if tenant != "eleven":
-        raise HTTPException(status_code=403, detail="Eleven owner only.")
+    if user.staff_role != models.StaffRole.OWNER:
+        raise HTTPException(status_code=403, detail="Owner access only.")
 
 
 @router.get("/summary")

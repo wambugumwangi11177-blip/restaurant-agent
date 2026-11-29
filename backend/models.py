@@ -1944,6 +1944,27 @@ class ImportAppliedKey(Base):
     )
 
 
+class PlatformImportJob(Base):
+    """Background platform import — avoids proxy timeouts on large workbooks."""
+    __tablename__ = "platform_import_jobs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    uploaded_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    filename = Column(String, nullable=False, default="", server_default="")
+    file_path = Column(String, nullable=False)
+    sheet = Column(String, nullable=True)
+    status = Column(String, nullable=False, default="pending", server_default="pending")
+    result_json = Column(Text, nullable=False, default="{}", server_default="{}")
+    error = Column(Text, nullable=False, default="", server_default="")
+    align_sales_to_yesterday = Column(Boolean, nullable=False, default=False, server_default="0")
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    completed_at = Column(DateTime, nullable=True)
+
+    restaurant = relationship("Restaurant")
+    uploaded_by = relationship("User")
+
+
 class ImportRun(Base):
     """One confirmed workbook upload — audit log for super-admin and owners."""
     __tablename__ = "import_runs"

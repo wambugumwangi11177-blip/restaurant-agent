@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func
@@ -14,8 +14,10 @@ import handover
 import models
 from admin_platform_auth import require_platform_admin
 from database import get_db
-from eleven_import import apply_import, build_template, parse_csv, parse_xlsx, preview_payload
+from eleven_import import build_template, parse_csv, parse_xlsx, preview_payload
 from restaurant_scope import get_restaurant_by_id
+from services.demo_date_shift import tenant_allows_demo_shift
+from services.platform_import_runner import enqueue_platform_import, run_platform_import_job
 from staff_audit import record_entry
 
 router = APIRouter(prefix="/admin/platform", tags=["admin-platform"])
@@ -258,49 +260,64 @@ async def platform_import_preview(
     return preview_payload(parsed)
 
 
-@router.post("/restaurants/{restaurant_id}/import/confirm")
+@router.post("/restaurants/{restaurant_id}/import/confirm", status_code=202)
 async def platform_import_confirm(
     restaurant_id: int,
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     sheet: str | None = Form(default=None),
+    align_sales_to_yesterday: bool = Form(default=False),
     db: Session = Depends(get_db),
     actor: models.User = Depends(require_platform_admin),
 ):
     restaurant = get_restaurant_by_id(db, restaurant_id)
-    parsed = _parse(file.filename or "", await _read_upload(file), sheet)
-    failed_rows: list[dict] = []
+    tenant = db.query(models.Tenant).filter(models.Tenant.id == restaurant.tenant_id).first()
+    if align_sales_to_yesterday and not tenant_allows_demo_shift(tenant.name if tenant else ""):
+        raise HTTPException(status_code=400, detail="Date shift is only for demo tenants.")
+    data = await _read_upload(file)
     try:
-        summary = apply_import(db, restaurant.id, actor, parsed)
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    inserted = sum(part["inserted"] for part in summary.values())
-    skipped = sum(part["skipped"] for part in summary.values())
-    for sheet_name, part in summary.items():
-        for fail in part.get("failed") or []:
-            failed_rows.append({"sheet": sheet_name, **fail})
-    db.add(
-        models.ImportRun(
-            restaurant_id=restaurant.id,
-            uploaded_by_user_id=actor.id,
-            filename=file.filename or "upload",
-            inserted=inserted,
-            skipped=skipped,
-            failed_json=json.dumps(failed_rows),
-            summary_json=json.dumps(summary),
-        )
-    )
-    record_entry(
+        _parse(file.filename or "", data, sheet)
+    except HTTPException:
+        raise
+    job = enqueue_platform_import(
         db,
-        restaurant.id,
-        actor,
-        "import_confirmed",
-        "import",
-        f"{actor.email} confirmed a platform import: {inserted} new row(s), {skipped} already present.",
-        detail={"inserted": inserted, "skipped": skipped, "sheets": summary, "via": "admin_platform"},
+        restaurant_id=restaurant.id,
+        actor=actor,
+        filename=file.filename or "upload",
+        data=data,
+        sheet=sheet,
+        align_sales_to_yesterday=align_sales_to_yesterday,
     )
-    db.commit()
-    return {"inserted": inserted, "skipped": skipped, "sheets": summary}
+    background_tasks.add_task(run_platform_import_job, job.id)
+    return {"job_id": job.id, "status": job.status}
+
+
+@router.get("/restaurants/{restaurant_id}/import/jobs/{job_id}")
+def platform_import_job_status(
+    restaurant_id: int,
+    job_id: int,
+    db: Session = Depends(get_db),
+    _actor: models.User = Depends(require_platform_admin),
+):
+    get_restaurant_by_id(db, restaurant_id)
+    job = (
+        db.query(models.PlatformImportJob)
+        .filter(models.PlatformImportJob.id == job_id, models.PlatformImportJob.restaurant_id == restaurant_id)
+        .first()
+    )
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    payload = {
+        "job_id": job.id,
+        "status": job.status,
+        "filename": job.filename,
+        "error": job.error or None,
+        "created_at": job.created_at.isoformat() if job.created_at else None,
+        "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+    }
+    if job.status == "done" and job.result_json:
+        payload.update(json.loads(job.result_json))
+    return payload
 
 
 class StaffRow(BaseModel):

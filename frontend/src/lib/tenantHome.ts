@@ -1,4 +1,4 @@
-/** Eleven — owner glass shell (5-tab UI). */
+/** Legacy helper — Jack APK and webhooks still key off the Eleven tenant name. */
 export const ELEVEN_TENANT = "Eleven";
 export function isEleven(tenantName?: string | null): boolean {
   return (tenantName ?? "").trim().toLowerCase() === ELEVEN_TENANT.toLowerCase();

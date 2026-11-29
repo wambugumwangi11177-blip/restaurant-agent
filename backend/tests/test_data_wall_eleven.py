@@ -101,6 +101,13 @@ def test_test_user_cannot_read_eleven_stock_via_store_api(client, db_session):
     assert "Test-only beans" not in jack_names
 
 
+def test_any_tenant_owner_can_read_eleven_summary_scoped_to_them(client, db_session):
+    _, _, test_o, _, test_r = _seed_pair(db_session)
+    r = client.get("/api/v1/eleven/summary", headers=_token(test_o))
+    assert r.status_code == 200, r.text
+    assert client.get("/api/v1/eleven/import/template", headers=_token(test_o)).status_code == 403
+
+
 def test_jack_forbidden_on_overview_and_eleven_summary(client, db_session):
     _, jack, _, _, _ = _seed_pair(db_session)
     assert client.get("/api/v1/overview/today", headers=_token(jack)).status_code == 403

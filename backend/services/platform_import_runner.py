@@ -11,6 +11,11 @@ from sqlalchemy.orm import Session
 import models
 from eleven_import import apply_import, parse_csv, parse_xlsx
 from services.demo_date_shift import shift_restaurant_dates_to_yesterday
+from services.platform_history_import import (
+    apply_history_pack,
+    extract_history_csvs,
+    is_history_pack,
+)
 from staff_audit import record_entry
 from time_utils import utcnow
 
@@ -26,11 +31,13 @@ def _import_tmp_root() -> Path:
 
 def _parse(filename: str, data: bytes, sheet: str | None):
     name = (filename or "").lower()
+    if is_history_pack(filename, data):
+        return None
     if name.endswith(".csv"):
         return parse_csv(data, sheet or "")
     if name.endswith(".xlsx"):
         return parse_xlsx(data)
-    raise ValueError("Upload an .xlsx workbook or a .csv sheet.")
+    raise ValueError("Upload an .xlsx workbook, template .csv, or a history .zip pack.")
 
 
 def run_platform_import_job(job_id: int) -> None:
@@ -53,13 +60,20 @@ def run_platform_import_job(job_id: int) -> None:
         path = Path(job.file_path)
         try:
             data = path.read_bytes()
-            parsed = _parse(job.filename, data, job.sheet)
-            summary = apply_import(db, job.restaurant_id, actor, parsed)
+            history = is_history_pack(job.filename, data)
+            if history:
+                files = extract_history_csvs(data)
+                summary = apply_history_pack(db, job.restaurant_id, actor, files)
+                job.import_kind = "history_pack"
+            else:
+                parsed = _parse(job.filename, data, job.sheet)
+                summary = apply_import(db, job.restaurant_id, actor, parsed)
+                job.import_kind = "template"
             if job.align_sales_to_yesterday:
                 shift_restaurant_dates_to_yesterday(db, job.restaurant_id)
             failed_rows: list[dict] = []
-            inserted = sum(part["inserted"] for part in summary.values())
-            skipped = sum(part["skipped"] for part in summary.values())
+            inserted = sum(part.get("inserted", 0) for part in summary.values())
+            skipped = sum(part.get("skipped", 0) for part in summary.values())
             for sheet_name, part in summary.items():
                 for fail in part.get("failed") or []:
                     failed_rows.append({"sheet": sheet_name, **fail})
@@ -117,6 +131,7 @@ def enqueue_platform_import(
 ) -> models.PlatformImportJob:
     tmp_root = _import_tmp_root()
     tmp_root.mkdir(parents=True, exist_ok=True)
+    kind = "history_pack" if is_history_pack(filename, data) else "template"
     job = models.PlatformImportJob(
         restaurant_id=restaurant_id,
         uploaded_by_user_id=actor.id,
@@ -125,6 +140,7 @@ def enqueue_platform_import(
         sheet=sheet,
         status="pending",
         align_sales_to_yesterday=align_sales_to_yesterday,
+        import_kind=kind,
         created_at=utcnow(),
     )
     db.add(job)

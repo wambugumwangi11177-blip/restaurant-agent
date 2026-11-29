@@ -102,12 +102,9 @@ def owner_pnl_sync(db, current_user):
     )
     cost_map = dish_cost_map(db, restaurant.id)
     food_cost_cents = food_cost_cents_for_window(db, restaurant.id, cost_map, since=since)
-    bills_cents = int(
-        db.query(func.coalesce(func.sum(models.RunningCost.amount_cents), 0))
-        .filter(models.RunningCost.restaurant_id == restaurant.id, models.RunningCost.status == "approved")
-        .scalar()
-        or 0
-    )
+    from services.owner_operating_costs import operating_costs_cents_for_period
+
+    bills_cents = operating_costs_cents_for_period(db, restaurant.id, since, utcnow())
     labor_cents = int(
         db.query(func.coalesce(func.sum(models.LaborShift.labor_cost), 0))
         .filter(models.LaborShift.restaurant_id == restaurant.id, models.LaborShift.shift_date >= since.date())
@@ -153,16 +150,9 @@ def monthly_pnl(period: str, db: Session = Depends(get_db), current_user=Depends
     )
     cost_map = dish_cost_map(db, restaurant.id)
     food = food_cost_cents_for_window(db, restaurant.id, cost_map, since=start, until=end)
-    bills = (
-        db.query(func.coalesce(func.sum(models.RunningCost.amount_cents), 0))
-        .filter(
-            models.RunningCost.restaurant_id == restaurant.id,
-            models.RunningCost.status == "approved",
-            models.RunningCost.amount_cents > 0,
-        )
-        .scalar()
-        or 0
-    )
+    from services.owner_operating_costs import operating_costs_cents_for_period
+
+    bills = operating_costs_cents_for_period(db, restaurant.id, start, end)
     pay = (
         db.query(func.coalesce(func.sum(models.LaborShift.labor_cost), 0))
         .filter(

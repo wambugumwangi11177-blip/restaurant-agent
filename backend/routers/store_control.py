@@ -343,15 +343,20 @@ def _handover_public(db, handover: models.KitchenHandover, viewer: models.User) 
     created_at = _when(handover.created_at)
     body = {
         "id": handover.id,
-        "chef_name": chef.name if chef else None,
+        "record_source": getattr(handover, "record_source", "live") or "live",
+        "chef_name": chef.name if chef else ("Imported" if getattr(handover, "record_source", "") == "import" else None),
         "created_by": creator.email if creator else None,
         "person_name": who["person_name"],
         "person_email": who["person_email"],
         "initial": who["initial"],
         "created_at": created_at,
         "when_label": format_relative_nairobi(created_at),
-        "photo_path": f"/api/v1/store/handovers/{handover.id}/photo" if handover.photo_storage_key else None,
-        "has_photo": bool(handover.photo_storage_key),
+        "photo_path": (
+            f"/api/v1/store/handovers/{handover.id}/photo"
+            if handover.photo_storage_key and getattr(handover, "record_source", "live") != "import"
+            else None
+        ),
+        "has_photo": bool(handover.photo_storage_key) and getattr(handover, "record_source", "live") != "import",
         "lines": [
             {
                 "item_name": line.item_name,
@@ -381,8 +386,10 @@ def _spoilage_public(db, row: models.SpoilageRecord) -> dict:
     chef = db.query(models.StoreChef).filter(models.StoreChef.id == row.chef_id).first()
     creator = db.query(models.User).filter(models.User.id == row.user_id).first()
     who = person_of(db, creator)
+    imported = getattr(row, "record_source", "live") == "import"
     return {
         "id": row.id,
+        "record_source": getattr(row, "record_source", "live") or "live",
         "item_name": row.item_name,
         "quantity": row.quantity,
         "unit": row.unit,
@@ -398,7 +405,7 @@ def _spoilage_public(db, row: models.SpoilageRecord) -> dict:
         "created_at": _when(row.created_at),
         "approved_at": _when(row.approved_at),
         "owner_note": row.owner_note or "",
-        "photo_path": f"/api/v1/store/spoilage/{row.id}/photo",
+        "photo_path": None if imported or row.photo_storage_key == "import/no-photo" else f"/api/v1/store/spoilage/{row.id}/photo",
     }
 
 
@@ -1123,14 +1130,23 @@ async def list_approvals(
         goods = ", ".join(f"{line.quantity:g} {line.unit} {line.item_name}" for line in lines) or "a delivery"
         emphasis = f"{lines[0].quantity:g} {lines[0].unit}" if lines else None
         review = getattr(row, "owner_review_status", "none") or "none"
+        imported_delivery = getattr(row, "record_source", "live") == "import"
         events.append({
             "id": row.id,
             "kind": "delivery",
+            "record_source": getattr(row, "record_source", "live") or "live",
             "status": "needs_approval" if review == "needs_approval" else review,
             "headline": f"{who['person_name']} received {goods}" + (f" from {supplier.name}." if supplier else "."),
             "emphasis": emphasis,
             "created_at": _when(row.received_at),
-            "photo_path": f"/api/v1/store/deliveries/{row.id}/photos/{photo.id}" if photo else None,
+            "invoice_reference": getattr(row, "invoice_reference", None),
+            "invoice_due_on": row.invoice_due_on.isoformat() if getattr(row, "invoice_due_on", None) else None,
+            "invoice_paid_at": _when(row.invoice_paid_at) if getattr(row, "invoice_paid_at", None) else None,
+            "photo_path": (
+                f"/api/v1/store/deliveries/{row.id}/photos/{photo.id}"
+                if photo and not imported_delivery
+                else None
+            ),
             "ai": _feed_ai({"status": check.status, "note": note} if check else None),
             "requester_user_id": row.received_by_user_id,
             "user_id": row.received_by_user_id,

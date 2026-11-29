@@ -60,5 +60,35 @@ def shift_restaurant_dates_to_yesterday(db: Session, restaurant_id: int) -> dict
     for row in db.query(models.DeliveryReceipt).filter(models.DeliveryReceipt.restaurant_id == restaurant_id).all():
         if row.received_at:
             row.received_at = row.received_at + shift
+        if row.invoice_paid_at:
+            row.invoice_paid_at = row.invoice_paid_at + shift
+        if row.invoice_due_on:
+            row.invoice_due_on = row.invoice_due_on + shift
+    for row in db.query(models.KitchenHandover).filter(models.KitchenHandover.restaurant_id == restaurant_id).all():
+        if row.created_at:
+            row.created_at = row.created_at + shift
+    for row in db.query(models.SpoilageRecord).filter(models.SpoilageRecord.restaurant_id == restaurant_id).all():
+        if row.created_at:
+            row.created_at = row.created_at + shift
+    for row in db.query(models.DayCashClose).filter(models.DayCashClose.restaurant_id == restaurant_id).all():
+        if row.business_date:
+            row.business_date = row.business_date + shift
+        if row.created_at:
+            row.created_at = row.created_at + shift
+    for row in db.query(models.DayClose).filter(models.DayClose.restaurant_id == restaurant_id).all():
+        if row.created_at:
+            row.created_at = row.created_at + shift
+    for row in db.query(models.RestaurantExpense).filter(models.RestaurantExpense.restaurant_id == restaurant_id).all():
+        if row.business_date:
+            row.business_date = row.business_date + shift
+        if row.created_at:
+            row.created_at = row.created_at + shift
+    for row in db.query(models.KitchenProductionBatch).filter(
+        models.KitchenProductionBatch.restaurant_id == restaurant_id
+    ).all():
+        if row.business_date:
+            row.business_date = row.business_date + shift
+        if row.created_at:
+            row.created_at = row.created_at + shift
     db.commit()
     return {"shifted_days": delta.days, "through_yesterday": yesterday.isoformat()}

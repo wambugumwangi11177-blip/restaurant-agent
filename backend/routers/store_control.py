@@ -1581,7 +1581,11 @@ async def approve(
         from bill_schedule import business_today, compute_next_due
 
         row.payment_state = "unpaid"
-        row.next_due_on = compute_next_due(business_today(), row.cadence, row.due_day)
+        due = compute_next_due(business_today(), row.cadence, row.due_day)
+        row.next_due_on = due
+        from services.running_cost_accrual import ensure_first_due_on
+
+        ensure_first_due_on(row, due)
     elif body.kind == "cost" and body.decision == "decline":
         row.payment_state = "none"
     record_entry(

@@ -1824,6 +1824,7 @@ class RunningCost(Base):
     approved_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     approved_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utcnow, nullable=False)
+    first_due_on = Column(Date, nullable=True)
     next_due_on = Column(Date, nullable=True)
     remind_days = Column(Integer, nullable=False, default=3, server_default="3")
     payment_state = Column(String, nullable=False, default="none", server_default="none")

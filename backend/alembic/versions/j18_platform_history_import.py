@@ -12,6 +12,18 @@ depends_on = None
 
 def upgrade() -> None:
     op.add_column(
+        "running_costs",
+        sa.Column("first_due_on", sa.Date(), nullable=True),
+    )
+    op.execute(
+        """
+        UPDATE running_costs
+        SET first_due_on = COALESCE(next_due_on, date(approved_at))
+        WHERE first_due_on IS NULL
+          AND status = 'approved'
+        """
+    )
+    op.add_column(
         "platform_import_jobs",
         sa.Column("import_kind", sa.String(), nullable=False, server_default="template"),
     )
@@ -60,6 +72,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_column("running_costs", "first_due_on")
     op.drop_table("kitchen_production_batches")
     op.drop_table("restaurant_expenses")
     op.alter_column("spoilage_records", "chef_id", existing_type=sa.Integer(), nullable=False)

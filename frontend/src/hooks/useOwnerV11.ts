@@ -2,17 +2,59 @@
 
 import { useEffect, useState } from "react";
 import api from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
+import { getErrorMessage } from "@/lib/errors";
+
+const REQUEST_TIMEOUT_MS = 25_000;
 
 export function useOwnerGet<T = Record<string, unknown>>(path: string, deps: unknown[] = []) {
+  const { token, isLoading: authLoading } = useAuth();
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
   useEffect(() => {
+    if (authLoading) return;
+    if (!token) {
+      setData(null);
+      setError("Sign in to load this page.");
+      setLoading(false);
+      return;
+    }
+
+    let cancel = false;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
     setLoading(true);
+    setError("");
+
     api
-      .get(path, { params: { _: Date.now() }, headers: { "Cache-Control": "no-cache" } })
-      .then((r) => setData(r.data))
-      .catch(() => setData(null))
-      .finally(() => setLoading(false));
-  }, deps);
-  return { data, loading };
+      .get(path, {
+        params: { _: Date.now() },
+        headers: { "Cache-Control": "no-cache" },
+        signal: controller.signal,
+      })
+      .then((r) => {
+        if (!cancel) setData(r.data as T);
+      })
+      .catch((err) => {
+        if (!cancel) {
+          setData(null);
+          setError(getErrorMessage(err, "This section could not be loaded."));
+        }
+      })
+      .finally(() => {
+        window.clearTimeout(timer);
+        if (!cancel) setLoading(false);
+      });
+
+    return () => {
+      cancel = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [path, token, authLoading, ...deps]);
+
+  return { data, loading, error };
 }

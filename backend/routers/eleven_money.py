@@ -16,6 +16,7 @@ from datetime import timedelta
 
 router = APIRouter(prefix="/eleven/money", tags=["eleven-money"])
 
+from services.owner_sales_data import paid_sales_revenue_cents, restaurant_has_paid_sales, sales_empty_hint
 from services.owner_today import today_sales_snapshot
 
 
@@ -27,6 +28,11 @@ def money_today_strip(
     _require_owner(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
     payload = today_sales_snapshot(db, restaurant.id)
+    has_history = restaurant_has_paid_sales(db, restaurant.id)
+    since_7d = utcnow() - timedelta(days=7)
+    week_cents = paid_sales_revenue_cents(db, restaurant.id, since=since_7d)
+    payload["has_sales_history"] = has_history
+    payload["week_sales_kes"] = week_cents / 100.0
     target_cents = int(getattr(restaurant, "monthly_sales_target_cents", 0) or 0)
     daily_target = target_cents // 30 if target_cents else None
     revenue_cents = int(payload["sales_kes"] * 100)
@@ -36,7 +42,7 @@ def money_today_strip(
     elif daily_target and revenue_cents > 0:
         break_even_hour = "before_close"
     payload["break_even"] = break_even_hour
-    payload["empty"] = "Starts when the till connects."
+    payload["empty"] = sales_empty_hint(has_history)
     return payload
 
 
@@ -70,13 +76,14 @@ def money_sales_series(
     last_week_start = (utcnow() - timedelta(days=14)).date().isoformat()
     last_week_end = (utcnow() - timedelta(days=7)).date().isoformat()
     last_week = sum(c for d, c in by_day.items() if last_week_start <= d < last_week_end)
+    has_history = restaurant_has_paid_sales(db, restaurant.id)
     return {
         "days": days,
         "points": points,
-        "has_sales": bool(points),
+        "has_sales": bool(points) or has_history,
         "this_week_kes": this_week / 100.0,
         "last_week_kes": last_week / 100.0,
-        "empty": "Starts when the till connects.",
+        "empty": sales_empty_hint(has_history),
     }
 
 

@@ -156,7 +156,7 @@ export default function LoginPage() {
                                 value={email}
                                 onChange={(e) => setEmail(e.target.value)}
                                 className="leviii-input w-full rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[var(--accent)]"
-                                placeholder={nativeStore ? "jack@eleven.leviii" : "you@eleven.leviii"}
+                                placeholder={nativeStore ? "jack@yourrestaurant.leviii" : "you@yourrestaurant.leviii"}
                                 required
                             />
                         </div>

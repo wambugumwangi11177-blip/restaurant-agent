@@ -23,7 +23,10 @@ export default function ElevenTeamPage() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api.get("/api/v1/team/overview").then((r) => setData(r.data)).catch(() => setError("Team overview could not be loaded."));
+    api
+      .get<{ overview: Overview }>("/api/v1/eleven/team/hub", { timeout: 25_000 })
+      .then((r) => setData(r.data.overview))
+      .catch(() => setError("Team overview could not be loaded."));
   }, []);
 
   return (

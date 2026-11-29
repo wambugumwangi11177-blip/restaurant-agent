@@ -21,6 +21,7 @@ from database import get_db
 from routers.deps import get_or_create_restaurant
 from routers.eleven_owner import _require_owner
 from services.dish_cost import dish_cost_map
+from services.owner_food_cost import food_cost_cents_for_window
 from services.owner_prefs import read_month_ledger, read_prefs, write_month_ledger
 from time_utils import utcnow
 
@@ -99,20 +100,8 @@ def owner_pnl_sync(db, current_user):
         .scalar()
         or 0
     )
-    food_cost_cents = 0
     cost_map = dish_cost_map(db, restaurant.id)
-    orders = (
-        db.query(models.Order)
-        .filter(
-            models.Order.restaurant_id == restaurant.id,
-            models.Order.created_at >= since,
-            models.Order.is_paid.is_(True),
-        )
-        .all()
-    )
-    for o in orders:
-        for line in o.items:
-            food_cost_cents += int(cost_map.get(line.menu_item_id, 0) * line.quantity)
+    food_cost_cents = food_cost_cents_for_window(db, restaurant.id, cost_map, since=since)
     bills_cents = int(
         db.query(func.coalesce(func.sum(models.RunningCost.amount_cents), 0))
         .filter(models.RunningCost.restaurant_id == restaurant.id, models.RunningCost.status == "approved")
@@ -150,8 +139,8 @@ def monthly_pnl(period: str, db: Session = Depends(get_db), current_user=Depends
         end = start.replace(year=y + 1, month=1)
     else:
         end = start.replace(month=m + 1)
-    orders = (
-        db.query(models.Order)
+    revenue = int(
+        db.query(func.coalesce(func.sum(models.Order.total), 0))
         .filter(
             models.Order.restaurant_id == restaurant.id,
             models.Order.created_at >= start,
@@ -159,15 +148,11 @@ def monthly_pnl(period: str, db: Session = Depends(get_db), current_user=Depends
             models.Order.is_paid.is_(True),
             models.Order.status != models.OrderStatus.CANCELLED,
         )
-        .all()
+        .scalar()
+        or 0
     )
-    revenue = sum(int(o.total or 0) for o in orders)
-    food = 0
     cost_map = dish_cost_map(db, restaurant.id)
-    for o in orders:
-        for line in o.items:
-            unit = cost_map.get(line.menu_item_id, 0)
-            food += int(unit * line.quantity)
+    food = food_cost_cents_for_window(db, restaurant.id, cost_map, since=start, until=end)
     bills = (
         db.query(func.coalesce(func.sum(models.RunningCost.amount_cents), 0))
         .filter(
@@ -297,18 +282,24 @@ def food_cost_series(db: Session = Depends(get_db), current_user=Depends(auth.ge
     restaurant = get_or_create_restaurant(db, current_user)
     prefs = read_prefs(restaurant)
     target = float(prefs.get("food_cost_target_pct") or 32)
+    cost_map = dish_cost_map(db, restaurant.id)
     points = []
     for w in range(8):
         since = utcnow() - timedelta(days=(w + 1) * 7)
         until = utcnow() - timedelta(days=w * 7)
-        orders = _orders(db, restaurant.id, 90)
-        week_orders = [o for o in orders if o.created_at and since <= o.created_at < until]
-        rev = sum(int(o.total or 0) for o in week_orders)
-        cost_map = dish_cost_map(db, restaurant.id)
-        food = 0
-        for o in week_orders:
-            for line in o.items:
-                food += int(cost_map.get(line.menu_item_id, 0) * line.quantity)
+        rev = int(
+            db.query(func.coalesce(func.sum(models.Order.total), 0))
+            .filter(
+                models.Order.restaurant_id == restaurant.id,
+                models.Order.created_at >= since,
+                models.Order.created_at < until,
+                models.Order.is_paid.is_(True),
+                models.Order.status != models.OrderStatus.CANCELLED,
+            )
+            .scalar()
+            or 0
+        )
+        food = food_cost_cents_for_window(db, restaurant.id, cost_map, since=since, until=until)
         pct = round(100 * food / rev, 1) if rev else None
         points.append({"week": f"-{w + 1}w", "pct": pct, "over_target": pct is not None and pct > target})
     has = any(p["pct"] is not None for p in points)
@@ -593,10 +584,18 @@ def money_waste(db: Session = Depends(get_db), current_user=Depends(auth.get_cur
         )
         .count()
     )
+    inv_ids = {r.inventory_item_id for r in rows[:12] if r.inventory_item_id}
+    inv_cost = {}
+    if inv_ids:
+        for iid, cents in (
+            db.query(models.InventoryItem.id, models.InventoryItem.cost_per_unit_cents)
+            .filter(models.InventoryItem.id.in_(inv_ids))
+            .all()
+        ):
+            inv_cost[iid] = float(cents or 0) / 100.0
     bars = []
     for r in rows[:12]:
-        item = db.query(models.InventoryItem).filter(models.InventoryItem.id == r.inventory_item_id).first()
-        cost = int((item.cost_per_unit or 0) * r.quantity) if item else 0
+        cost = int((inv_cost.get(r.inventory_item_id, 0)) * r.quantity)
         bars.append({"label": r.item_name, "kes": cost / 100, "reason": r.reason_code or "waste"})
     if missing:
         bars.append({"label": "Missing stock", "kes": missing * 500, "reason": "shrink"})
@@ -660,26 +659,34 @@ def supplier_prices(db: Session = Depends(get_db), current_user=Depends(auth.get
         .limit(12)
         .all()
     )
+    supplier_ids = {i.default_supplier_id for i in items if i.default_supplier_id}
+    suppliers = {}
+    if supplier_ids:
+        for sid, name in db.query(models.Supplier.id, models.Supplier.name).filter(models.Supplier.id.in_(supplier_ids)).all():
+            suppliers[sid] = name
+    item_ids = [i.id for i in items if i.cost_per_unit]
+    pos_by_item: dict[int, list] = defaultdict(list)
+    if item_ids:
+        pos_rows = (
+            db.query(models.PurchaseOrder)
+            .filter(
+                models.PurchaseOrder.restaurant_id == restaurant.id,
+                models.PurchaseOrder.inventory_item_id.in_(item_ids),
+                models.PurchaseOrder.cost_per_unit.isnot(None),
+            )
+            .order_by(models.PurchaseOrder.id.desc())
+            .limit(72)
+            .all()
+        )
+        for p in pos_rows:
+            if len(pos_by_item[p.inventory_item_id]) < 6:
+                pos_by_item[p.inventory_item_id].append(p)
     lines = []
     for i in items:
         if not i.cost_per_unit:
             continue
-        supplier = (
-            db.query(models.Supplier).filter(models.Supplier.id == i.default_supplier_id).first()
-            if i.default_supplier_id
-            else None
-        )
-        pos = (
-            db.query(models.PurchaseOrder)
-            .filter(
-                models.PurchaseOrder.restaurant_id == restaurant.id,
-                models.PurchaseOrder.inventory_item_id == i.id,
-                models.PurchaseOrder.cost_per_unit.isnot(None),
-            )
-            .order_by(models.PurchaseOrder.id.desc())
-            .limit(6)
-            .all()
-        )
+        supplier_name = suppliers.get(i.default_supplier_id or 0, "")
+        pos = pos_by_item.get(i.id, [])
         trend = [
             {
                 "at": (p.ordered_at or p.created_at).date().isoformat() if (p.ordered_at or p.created_at) else "",
@@ -693,7 +700,7 @@ def supplier_prices(db: Session = Depends(get_db), current_user=Depends(auth.get
         lines.append(
             {
                 "name": i.item_name,
-                "supplier": supplier.name if supplier else "",
+                "supplier": supplier_name,
                 "kes_per_unit": kes,
                 "trend": trend,
             }

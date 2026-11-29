@@ -48,7 +48,7 @@ def _item_cost_from_map(cost_map: dict[int, int], item_map: dict, mid: int) -> i
 # MAIN ENTRY POINT
 # ─────────────────────────────────────────────────────────────────────────────
 
-def get_profit_intelligence(db: Session, restaurant_id: int) -> dict:
+def get_profit_intelligence(db: Session, restaurant_id: int, recipe_costs: dict[int, int] | None = None) -> dict:
     """Complete profit intelligence — UTC-correct, AttributeError-safe."""
 
     # BUG-04 FIX: use UTC for all DB range filters. Anchored to the
@@ -61,7 +61,8 @@ def get_profit_intelligence(db: Session, restaurant_id: int) -> dict:
     items    = db.query(models.MenuItem).filter(models.MenuItem.restaurant_id == restaurant_id).all()
     from services.dish_cost import dish_cost_map
 
-    recipe_costs = dish_cost_map(db, restaurant_id)
+    if recipe_costs is None:
+        recipe_costs = dish_cost_map(db, restaurant_id)
     for item in items:
         rc = recipe_costs.get(item.id, 0)
         if rc > 0:

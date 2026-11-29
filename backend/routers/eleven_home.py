@@ -51,7 +51,7 @@ def home_done_today(
 ):
     _require_owner(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
-    start = _eat_day_start(utcnow())
+    start = eat_day_start(utcnow())
 
     handovers = (
         db.query(func.count(models.KitchenHandover.id))
@@ -67,7 +67,7 @@ def home_done_today(
         db.query(func.count(models.DeliveryReceipt.id))
         .filter(
             models.DeliveryReceipt.restaurant_id == restaurant.id,
-            models.DeliveryReceipt.created_at >= start,
+            models.DeliveryReceipt.received_at >= start,
             models.DeliveryReceipt.status == "checked",
         )
         .scalar()

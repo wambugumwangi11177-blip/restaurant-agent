@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 import auth
 import models
@@ -60,14 +60,16 @@ def stock_reorder(db: Session = Depends(get_db), current_user=Depends(auth.get_c
         .limit(20)
         .all()
     )
+    inv_ids = {p.inventory_item_id for p in pos if p.inventory_item_id}
+    inv_names = {}
+    if inv_ids:
+        for iid, iname in db.query(models.InventoryItem.id, models.InventoryItem.item_name).filter(
+            models.InventoryItem.id.in_(inv_ids)
+        ).all():
+            inv_names[iid] = iname
     rows = []
     for p in pos:
-        item = (
-            db.query(models.InventoryItem).filter(models.InventoryItem.id == p.inventory_item_id).first()
-            if p.inventory_item_id
-            else None
-        )
-        name = item.item_name if item else "Stock"
+        name = inv_names.get(p.inventory_item_id, "Stock") if p.inventory_item_id else "Stock"
         rows.append(
             {
                 "id": p.id,
@@ -252,6 +254,7 @@ def owner_prep(db: Session = Depends(get_db), current_user=Depends(auth.get_curr
     since = utcnow() - timedelta(days=35)
     orders = (
         db.query(models.Order)
+        .options(joinedload(models.Order.items))
         .filter(
             models.Order.restaurant_id == restaurant.id,
             models.Order.created_at >= since,
@@ -266,15 +269,22 @@ def owner_prep(db: Session = Depends(get_db), current_user=Depends(auth.get_curr
             continue
         for line in o.items:
             qty_by_dish[line.menu_item_id].append(float(line.quantity))
+    names = {(block.get("dish") or "").strip().lower() for block in items if block.get("dish")}
+    name_to_id: dict[str, int] = {}
+    if names:
+        for mid, mname in (
+            db.query(models.MenuItem.id, models.MenuItem.name)
+            .filter(models.MenuItem.restaurant_id == restaurant.id)
+            .all()
+        ):
+            key = (mname or "").strip().lower()
+            if key in names:
+                name_to_id[key] = mid
     for block in items:
         dish_name = block.get("dish") or ""
-        dish = (
-            db.query(models.MenuItem)
-            .filter(models.MenuItem.restaurant_id == restaurant.id, models.MenuItem.name == dish_name)
-            .first()
-        )
-        if dish and qty_by_dish.get(dish.id):
-            plates = sum(qty_by_dish[dish.id]) / len(qty_by_dish[dish.id])
+        dish_id = name_to_id.get(dish_name.strip().lower())
+        if dish_id and qty_by_dish.get(dish_id):
+            plates = sum(qty_by_dish[dish_id]) / len(qty_by_dish[dish_id])
         else:
             plates = sum(float(n.get("quantity") or 0) for n in block.get("ingredients") or []) / 2
         block["plates"] = max(1, round(plates))

@@ -13,7 +13,7 @@ from staff_audit import record_entry
 
 router = APIRouter(prefix="/eleven/import", tags=["eleven-import"])
 
-_MAX_BYTES = 2_000_000
+_MAX_BYTES = 5_000_000
 
 
 def _eleven_import_restaurant(db: Session, user: models.User) -> models.Restaurant:
@@ -29,7 +29,7 @@ def _eleven_import_restaurant(db: Session, user: models.User) -> models.Restaura
 async def _read_upload(file: UploadFile) -> bytes:
     data = await file.read(_MAX_BYTES + 1)
     if len(data) > _MAX_BYTES:
-        raise HTTPException(status_code=413, detail="File must be 2 MB or smaller.")
+        raise HTTPException(status_code=413, detail="File must be 5 MB or smaller.")
     if not data:
         raise HTTPException(status_code=400, detail="The file is empty.")
     return data

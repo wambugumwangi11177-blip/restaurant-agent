@@ -20,7 +20,7 @@ from staff_audit import record_entry
 
 router = APIRouter(prefix="/admin/platform", tags=["admin-platform"])
 
-_MAX_BYTES = 2_000_000
+_MAX_BYTES = 5_000_000
 
 
 class RestaurantRow(BaseModel):
@@ -71,7 +71,7 @@ def _staff_count(db: Session, tenant_id: int) -> int:
 async def _read_upload(file: UploadFile) -> bytes:
     data = await file.read(_MAX_BYTES + 1)
     if len(data) > _MAX_BYTES:
-        raise HTTPException(status_code=413, detail="File must be 2 MB or smaller.")
+        raise HTTPException(status_code=413, detail="File must be 5 MB or smaller.")
     if not data:
         raise HTTPException(status_code=400, detail="The file is empty.")
     return data

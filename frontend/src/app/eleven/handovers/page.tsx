@@ -13,6 +13,7 @@ type Handover = {
   chef_name: string;
   has_photo: boolean;
   photo_path?: string | null;
+  record_source?: string;
   lines: { item_name: string; quantity: number; unit: string }[];
 };
 
@@ -29,7 +30,10 @@ export default function HandoverTimelinePage() {
       <ul className="space-y-3">
         {rows.map((h) => (
           <li key={h.id} className="owner-glass-panel rounded-2xl p-4 text-sm">
-            <p className="font-medium">{h.person_name} → {h.chef_name}</p>
+            <p className="font-medium">
+              {h.person_name} → {h.chef_name || "kitchen"}
+              {h.record_source === "import" && <span className="ml-2 text-xs text-zinc-500">(imported)</span>}
+            </p>
             <p className="text-zinc-500">{h.when_label || h.created_at}</p>
             <p className="mt-1 text-zinc-300">
               {h.lines.map((l) => `${l.quantity} ${l.unit} ${l.item_name}`).join(", ")}

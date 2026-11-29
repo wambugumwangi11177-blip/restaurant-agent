@@ -114,16 +114,9 @@ async def owner_pnl(
             .scalar()
             or 0
         )
-    bills_cents = (
-        db.query(func.coalesce(func.sum(models.RunningCost.amount_cents), 0))
-        .filter(
-            models.RunningCost.restaurant_id == restaurant.id,
-            models.RunningCost.status == "approved",
-            models.RunningCost.amount_cents > 0,
-        )
-        .scalar()
-        or 0
-    )
+    from services.owner_operating_costs import operating_costs_cents_for_period
+
+    bills_cents = operating_costs_cents_for_period(db, restaurant.id, since, utcnow())
     labor_cents = (
         db.query(func.coalesce(func.sum(models.LaborShift.labor_cost), 0))
         .filter(

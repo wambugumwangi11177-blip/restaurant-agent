@@ -1824,6 +1824,7 @@ class RunningCost(Base):
     approved_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     approved_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utcnow, nullable=False)
+    first_due_on = Column(Date, nullable=True)
     next_due_on = Column(Date, nullable=True)
     remind_days = Column(Integer, nullable=False, default=3, server_default="3")
     payment_state = Column(String, nullable=False, default="none", server_default="none")
@@ -1958,11 +1959,43 @@ class PlatformImportJob(Base):
     result_json = Column(Text, nullable=False, default="{}", server_default="{}")
     error = Column(Text, nullable=False, default="", server_default="")
     align_sales_to_yesterday = Column(Boolean, nullable=False, default=False, server_default="0")
+    import_kind = Column(String, nullable=False, default="template", server_default="template")
     created_at = Column(DateTime, default=utcnow, nullable=False)
     completed_at = Column(DateTime, nullable=True)
 
     restaurant = relationship("Restaurant")
     uploaded_by = relationship("User")
+
+
+class RestaurantExpense(Base):
+    """One-off dated cost from a history pack — counted in P&L by business_date."""
+    __tablename__ = "restaurant_expenses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    business_date = Column(Date, nullable=False, index=True)
+    label = Column(String, nullable=False, default="")
+    amount_cents = Column(Integer, nullable=False, default=0, server_default="0")
+    category = Column(String, nullable=False, default="", server_default="")
+    record_source = Column(String, nullable=False, default="import", server_default="import")
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, nullable=False)
+
+
+class KitchenProductionBatch(Base):
+    """Historical kitchen production from an import pack (provenance only)."""
+    __tablename__ = "kitchen_production_batches"
+
+    id = Column(Integer, primary_key=True, index=True)
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False, index=True)
+    business_date = Column(Date, nullable=False, index=True)
+    batch_name = Column(String, nullable=False, default="")
+    dish_name = Column(String, nullable=False, default="")
+    portions = Column(Float, nullable=False, default=0, server_default="0")
+    notes = Column(Text, nullable=False, default="", server_default="")
+    record_source = Column(String, nullable=False, default="import", server_default="import")
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, nullable=False)
 
 
 class ImportRun(Base):
@@ -1999,6 +2032,11 @@ class DeliveryReceipt(Base):
     owner_note = Column(Text, nullable=False, default="", server_default="")
     reviewed_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
+    record_source = Column(String, nullable=False, default="live", server_default="live")
+    invoice_reference = Column(String, nullable=True)
+    invoice_due_on = Column(Date, nullable=True)
+    invoice_paid_at = Column(DateTime, nullable=True)
+    grn_reference = Column(String, nullable=True)
 
     supplier = relationship("Supplier")
     received_by = relationship("User", foreign_keys=[received_by_user_id])
@@ -2087,7 +2125,7 @@ class KitchenHandover(Base):
     id = Column(Integer, primary_key=True, index=True)
     restaurant_id = Column(Integer, ForeignKey("restaurants.id"), nullable=False, index=True)
     created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    chef_id = Column(Integer, ForeignKey("store_chefs.id"), nullable=False)
+    chef_id = Column(Integer, ForeignKey("store_chefs.id"), nullable=True)
     photo_storage_key = Column(String, nullable=True)
     photo_content_type = Column(String, nullable=True)
     created_at = Column(DateTime, default=utcnow, nullable=False)
@@ -2095,6 +2133,7 @@ class KitchenHandover(Base):
     owner_note = Column(Text, nullable=False, default="", server_default="")
     reviewed_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
+    record_source = Column(String, nullable=False, default="live", server_default="live")
 
     lines = relationship("KitchenHandoverLine", back_populates="handover")
 
@@ -2133,7 +2172,7 @@ class SpoilageRecord(Base):
     id = Column(Integer, primary_key=True, index=True)
     restaurant_id = Column(Integer, ForeignKey("restaurants.id"), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    chef_id = Column(Integer, ForeignKey("store_chefs.id"), nullable=False)
+    chef_id = Column(Integer, ForeignKey("store_chefs.id"), nullable=True)
     inventory_item_id = Column(Integer, ForeignKey("inventory_items.id"), nullable=False)
     item_name = Column(String, nullable=False)
     quantity = Column(Float, nullable=False)
@@ -2148,6 +2187,7 @@ class SpoilageRecord(Base):
     approved_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     approved_at = Column(DateTime, nullable=True)
     owner_note = Column(Text, nullable=False, default="", server_default="")
+    record_source = Column(String, nullable=False, default="live", server_default="live")
 
 
 class DayClose(Base):
@@ -2165,6 +2205,7 @@ class DayClose(Base):
     approved_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     approved_at = Column(DateTime, nullable=True)
     owner_note = Column(Text, nullable=False, default="", server_default="")
+    record_source = Column(String, nullable=False, default="live", server_default="live")
 
     lines = relationship("DayCloseLine", back_populates="close")
 
@@ -2200,6 +2241,7 @@ class DayCashClose(Base):
     status = Column(String, nullable=False, default="reported")
     created_at = Column(DateTime, default=utcnow, nullable=False)
     notes = Column(Text, nullable=False, default="", server_default="")
+    record_source = Column(String, nullable=False, default="live", server_default="live")
 
 
 class StoreInsight(Base):

@@ -17,6 +17,7 @@ from database import get_db
 from eleven_import import build_template, parse_csv, parse_xlsx, preview_payload
 from restaurant_scope import get_restaurant_by_id
 from services.demo_date_shift import tenant_allows_demo_shift
+from services.platform_history_import import is_history_pack, preview_history_pack
 from services.platform_import_runner import enqueue_platform_import, run_platform_import_job
 from staff_audit import record_entry
 
@@ -82,13 +83,15 @@ async def _read_upload(file: UploadFile) -> bytes:
 def _parse(filename: str, data: bytes, sheet: str | None):
     name = (filename or "").lower()
     try:
+        if is_history_pack(filename, data):
+            return preview_history_pack(data)
         if name.endswith(".csv"):
             return parse_csv(data, sheet or "")
         if name.endswith(".xlsx"):
             return parse_xlsx(data)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    raise HTTPException(status_code=400, detail="Upload an .xlsx workbook or a .csv sheet.")
+    raise HTTPException(status_code=400, detail="Upload an .xlsx workbook, template .csv, or history .zip pack.")
 
 
 @router.get("/restaurants", response_model=list[RestaurantRow])

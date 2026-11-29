@@ -1,10 +1,8 @@
 """
 Shift demo tenant transactional dates so the latest sale is yesterday (Nairobi).
 
-Usage (demo / staging only):
-  DEMO_DATE_SHIFT_ALLOW=1 python execution/shift_demo_tenant_dates.py --restaurant-id 42
-
-Refuses to run on production-looking DATABASE_URL unless DEMO_DATE_SHIFT_ALLOW=1.
+Usage (demo tenants only — ``tenants.is_demo_tenant`` or legacy ``(demo)`` name):
+  python execution/shift_demo_tenant_dates.py --restaurant-id 42
 """
 from __future__ import annotations
 

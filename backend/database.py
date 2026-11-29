@@ -50,8 +50,21 @@ def get_db():
     finally:
         db.close()
 
+def schema_uses_create_all() -> bool:
+    """SQLite tests/dev may bootstrap via create_all; production uses Alembic only."""
+    if os.getenv("DB_SCHEMA_CREATE_ALL", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    url = (os.getenv("DATABASE_URL") or DATABASE_URL or "").lower()
+    return url.startswith("sqlite")
+
+
 # Call this explicitly to create tables (don't run at import time)
 def init_db():
+    if not schema_uses_create_all():
+        raise RuntimeError(
+            "init_db()/create_all is disabled for non-SQLite databases. "
+            "Run `alembic upgrade head` before starting the app."
+        )
     from models import Base
     import integration.inbox_models  # noqa: F401 — register additive POS tables
     Base.metadata.create_all(bind=engine)

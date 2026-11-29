@@ -1,41 +1,40 @@
 """Shift a demo tenant's transactional dates so the latest sale is yesterday (Nairobi)."""
 from __future__ import annotations
 
-import os
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
 import models
-from time_utils import utcnow
 
 NAIROBI = ZoneInfo("Africa/Nairobi")
 
 
-def _production_db() -> bool:
-    url = (os.getenv("DATABASE_URL") or "").lower()
-    if "localhost" in url or "sqlite" in url or ":memory:" in url:
-        return False
-    if os.getenv("DEMO_DATE_SHIFT_ALLOW", "").strip().lower() in ("1", "true", "yes"):
-        return False
-    return True
+def demo_tenant_from_name(tenant_name: str | None) -> bool:
+    return _legacy_demo_name(tenant_name)
 
 
-def tenant_allows_demo_shift(tenant_name: str | None) -> bool:
+def _legacy_demo_name(tenant_name: str | None) -> bool:
     name = (tenant_name or "").strip().lower()
     return name.endswith("(demo)") or name in ("demo restaurant",)
 
 
+def tenant_allows_demo_shift(tenant: models.Tenant | None) -> bool:
+    if tenant is None:
+        return False
+    if bool(getattr(tenant, "is_demo_tenant", False)):
+        return True
+    return _legacy_demo_name(tenant.name)
+
+
 def shift_restaurant_dates_to_yesterday(db: Session, restaurant_id: int) -> dict:
-    if _production_db():
-        raise ValueError("Date shift is disabled on this database. Set DEMO_DATE_SHIFT_ALLOW=1 only on demo stacks.")
     restaurant = db.query(models.Restaurant).filter(models.Restaurant.id == restaurant_id).first()
     if restaurant is None:
         raise ValueError("Restaurant not found.")
     tenant = db.query(models.Tenant).filter(models.Tenant.id == restaurant.tenant_id).first()
-    if not tenant_allows_demo_shift(tenant.name if tenant else ""):
-        raise ValueError("Date shift is only for demo-named tenants.")
+    if not tenant_allows_demo_shift(tenant):
+        raise ValueError("Date shift is only for demo tenants.")
     latest = (
         db.query(models.Order.created_at)
         .filter(models.Order.restaurant_id == restaurant_id)

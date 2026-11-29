@@ -1,72 +1,27 @@
-"""History pack import — idempotent, no stock moves, P&L month window."""
+"""History pack import — real Aviary CSV headers, idempotent, no stock moves."""
 from __future__ import annotations
 
 import io
 import zipfile
-from datetime import date, datetime, time, timezone
+from datetime import date, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import models
+
+NAIROBI = ZoneInfo("Africa/Nairobi")
 from services.platform_history_import import apply_history_pack, extract_history_csvs
 from services.platform_import_runner import run_platform_import_job
 from tests.test_data_wall_eleven import _seed_pair, _token
 
-
-def _csv(*lines: str) -> bytes:
-    return "\n".join(lines).encode("utf-8")
+FIXTURES = Path(__file__).parent / "fixtures" / "history_pack"
 
 
-def _history_zip() -> bytes:
+def _real_history_zip() -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr(
-            "opening_receipts.csv",
-            _csv(
-                "id,business_date,created_at,grn_id,supplier_name,item_name,quantity,unit",
-                "1,2024-06-01,2024-06-01T10:00:00,GRN-H1,Acme,Flour,10,kg",
-            ),
-        )
-        zf.writestr(
-            "supplier_invoices.csv",
-            _csv(
-                "id,grn_reference,invoice_reference,due_date,paid_date",
-                "1,GRN-H1,INV-99,2024-06-15,2024-06-14",
-            ),
-        )
-        zf.writestr(
-            "ingredient_handovers.csv",
-            _csv(
-                "id,business_date,created_at,item_name,quantity,unit",
-                "1,2024-06-02,2024-06-02T08:00:00,Flour,2,kg",
-            ),
-        )
-        zf.writestr(
-            "expenses.csv",
-            _csv(
-                "id,business_date,created_at,label,amount_kes",
-                "1,2024-06-02,2024-06-02T18:00:00,Repairs,500",
-            ),
-        )
-        zf.writestr(
-            "day_totals.csv",
-            _csv(
-                "id,business_date,created_at,cash_counted_kes,mpesa_counted_kes",
-                "1,2024-06-02,2024-06-02T22:00:00,12000,8000",
-            ),
-        )
-        zf.writestr(
-            "production_batches.csv",
-            _csv(
-                "id,business_date,created_at,batch_name,dish_name,portions",
-                "1,2024-06-02,2024-06-02T11:00:00,B1,Bread,40",
-            ),
-        )
-        zf.writestr(
-            "daily_store.csv",
-            _csv(
-                "id,business_date,created_at,item_name,quantity,unit,zone_name",
-                "1,2024-06-02,2024-06-02T23:00:00,Flour,8,kg,Main store",
-            ),
-        )
+        for path in sorted(FIXTURES.glob("*.csv")):
+            zf.writestr(path.name, path.read_bytes())
     return buf.getvalue()
 
 
@@ -76,16 +31,16 @@ def _service_headers(monkeypatch, owner_email: str) -> dict:
     return {"X-Company-OS-Token": "test-platform-token"}
 
 
-def test_history_pack_idempotent_and_preserves_dates(client, db_session, monkeypatch):
+def test_history_pack_real_headers_idempotent(client, db_session, monkeypatch):
     owner, _, _, _, _ = _seed_pair(db_session)
     headers = _service_headers(monkeypatch, owner.email)
     created = client.post(
         "/api/v1/admin/platform/restaurants",
         headers=headers,
-        json={"tenant_name": "Aviary (demo)", "restaurant_name": "Aviary (demo)"},
+        json={"tenant_name": "Aviary History (demo)", "restaurant_name": "Aviary History (demo)"},
     )
     restaurant_id = created.json()["restaurant_id"]
-    blob = _history_zip()
+    blob = _real_history_zip()
     for _ in range(2):
         queued = client.post(
             f"/api/v1/admin/platform/restaurants/{restaurant_id}/import/confirm",
@@ -94,29 +49,43 @@ def test_history_pack_idempotent_and_preserves_dates(client, db_session, monkeyp
         )
         assert queued.status_code == 202
         run_platform_import_job(queued.json()["job_id"])
+    db_session.expire_all()
     handovers = (
         db_session.query(models.KitchenHandover)
         .filter(models.KitchenHandover.restaurant_id == restaurant_id)
         .count()
     )
     assert handovers == 1
+    handover = db_session.query(models.KitchenHandover).filter_by(restaurant_id=restaurant_id).first()
+    assert handover.import_issued_by == "Mumo A."
+    assert handover.import_accepted_by == "Chef Lina"
     receipt = (
         db_session.query(models.DeliveryReceipt)
-        .filter(models.DeliveryReceipt.restaurant_id == restaurant_id)
+        .filter(
+            models.DeliveryReceipt.restaurant_id == restaurant_id,
+            models.DeliveryReceipt.grn_reference == "GR-P-260901",
+        )
         .first()
     )
     assert receipt is not None
-    assert receipt.invoice_reference == "INV-99"
-    assert receipt.record_source == "import"
-    created_at = receipt.received_at.replace(tzinfo=timezone.utc)
-    assert created_at.date() == date(2024, 6, 1)
+    assert receipt.invoice_reference == "INV-P-260901"
+    assert receipt.invoice_due_on == date(2026, 9, 5)
     expenses = (
         db_session.query(models.RestaurantExpense)
         .filter(models.RestaurantExpense.restaurant_id == restaurant_id)
         .all()
     )
-    assert len(expenses) == 1
-    assert expenses[0].amount_cents == 50000
+    assert len(expenses) == 3
+    # 48000 * 0.033333 ≈ 1600 KES/day → 160000 cents
+    assert expenses[0].amount_cents == 159_998
+    cash = (
+        db_session.query(models.DayCashClose)
+        .filter(models.DayCashClose.restaurant_id == restaurant_id, models.DayCashClose.business_date == date(2026, 9, 1))
+        .first()
+    )
+    assert cash.cash_counted_cents == 1_250_000
+    spoil = db_session.query(models.SpoilageRecord).filter_by(restaurant_id=restaurant_id).one()
+    assert spoil.quantity == 50
     moves = (
         db_session.query(models.StockMovement)
         .join(models.InventoryItem)
@@ -124,14 +93,21 @@ def test_history_pack_idempotent_and_preserves_dates(client, db_session, monkeyp
         .count()
     )
     assert moves == 0
-    flour = (
-        db_session.query(models.InventoryItem)
-        .filter(
-            models.InventoryItem.restaurant_id == restaurant_id,
-            models.InventoryItem.item_name == "Flour",
-        )
-        .first()
-    )
-    assert flour is not None
-    assert flour.quantity == 0.0
 
+
+def test_opening_receipts_use_received_date_only(db_session):
+    from tests.factories import seed_owner
+
+    owner, restaurant, _ = seed_owner(db_session, email="opening-date@leviii.test")
+    files = extract_history_csvs(_real_history_zip())
+    small = {k: v for k, v in files.items() if k == "opening_receipts.csv"}
+    summary = apply_history_pack(db_session, restaurant.id, owner, small)
+    assert summary["opening_receipts"]["inserted"] == 2
+    assert not summary["opening_receipts"]["failed"]
+    row = (
+        db_session.query(models.DeliveryReceipt)
+        .filter(models.DeliveryReceipt.grn_reference == "GR-A-260902")
+        .one()
+    )
+    local = row.received_at.replace(tzinfo=timezone.utc).astimezone(NAIROBI).date()
+    assert local == date(2026, 9, 2)

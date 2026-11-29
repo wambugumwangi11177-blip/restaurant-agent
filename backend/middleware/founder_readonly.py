@@ -18,6 +18,12 @@ _ALLOW_PREFIXES = (
 )
 
 
+def _founder_may_mutate(path: str) -> bool:
+    if not path.startswith("/api/v1/admin/platform/restaurants/"):
+        return False
+    return "/import/" in path or path.endswith("/import/template")
+
+
 class FounderReadOnlyMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         if request.method.upper() not in _WRITE:
@@ -35,7 +41,7 @@ class FounderReadOnlyMiddleware(BaseHTTPMiddleware):
             payload = jwt.decode(token, auth.SECRET_KEY, algorithms=[auth.ALGORITHM])
         except PyJWTError:
             return await call_next(request)
-        if payload.get("founder"):
+        if payload.get("founder") and not _founder_may_mutate(path):
             return JSONResponse(
                 status_code=403,
                 content={"detail": "Founder accounts are read-only."},

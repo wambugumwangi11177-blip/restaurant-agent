@@ -1,0 +1,4 @@
+Service date,Expense id,Expense name,Expense KES,Quantity,Category
+2026-09-01,E-0901,Rent accrual,48000,0.033333,rent
+2026-09-02,E-0902,Rent accrual,48000,0.033333,rent
+2026-09-03,E-0903,Water accrual,1200,0.033333,utility

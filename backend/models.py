@@ -92,6 +92,8 @@ class Tenant(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, index=True)
     plan = Column(String, default="free")
+    # Allows platform import date-shift on production DBs (demo / staging packs only).
+    is_demo_tenant = Column(Boolean, default=False, nullable=False, server_default="0")
     created_at = Column(DateTime, default=utcnow)
     
     users = relationship("User", back_populates="tenant")
@@ -2134,6 +2136,8 @@ class KitchenHandover(Base):
     reviewed_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
     record_source = Column(String, nullable=False, default="live", server_default="live")
+    import_issued_by = Column(String, nullable=True)
+    import_accepted_by = Column(String, nullable=True)
 
     lines = relationship("KitchenHandoverLine", back_populates="handover")
 

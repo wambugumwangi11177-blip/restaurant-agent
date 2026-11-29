@@ -21,6 +21,7 @@ from routers.deps import get_or_create_restaurant
 from schemas import StrictModel
 from staff_audit import record_entry
 from store_access import can_see_prices, require_module, require_store_role
+from services.delivery_list_queries import delivery_public_payloads, query_deliveries_page
 from store_vision import run_check_safe
 from time_utils import utcnow
 
@@ -244,64 +245,7 @@ def _supplier_out(row: models.Supplier) -> dict:
 
 
 def _public_delivery(db, receipt: models.DeliveryReceipt, viewer: models.User) -> dict:
-    supplier = db.query(models.Supplier).filter(models.Supplier.id == receipt.supplier_id).first()
-    lines = (
-        db.query(models.DeliveryReceiptLine)
-        .filter(models.DeliveryReceiptLine.receipt_id == receipt.id)
-        .order_by(models.DeliveryReceiptLine.id.asc())
-        .all()
-    )
-    photos = (
-        db.query(models.DeliveryEvidencePhoto)
-        .filter(models.DeliveryEvidencePhoto.receipt_id == receipt.id)
-        .order_by(models.DeliveryEvidencePhoto.id.asc())
-        .all()
-    )
-    check = (
-        db.query(models.DeliveryVisionCheck)
-        .filter(models.DeliveryVisionCheck.receipt_id == receipt.id)
-        .order_by(models.DeliveryVisionCheck.id.desc())
-        .first()
-    )
-    payload = {
-        "id": receipt.id,
-        "supplier": supplier.name if supplier else None,
-        "received_at": receipt.received_at.isoformat() if receipt.received_at else None,
-        "status": receipt.status,
-        "lines": [
-            {
-                "id": line.id,
-                "item_id": line.inventory_item_id,
-                "item_name": line.item_name,
-                "quantity": line.quantity,
-                "unit": line.unit,
-            }
-            for line in lines
-        ],
-        "photos": [{"id": photo.id, "kind": photo.kind} for photo in photos],
-    }
-    result = {}
-    if check and check.result_json:
-        try:
-            result = json.loads(check.result_json)
-        except json.JSONDecodeError:
-            result = {}
-    status = check.status if check else "pending"
-    if can_see_prices(viewer):
-        payload["ai"] = status
-        payload["ai_label"] = "AI"
-        if status == "unavailable":
-            payload["ai_note"] = "AI check unavailable"
-        elif result.get("note"):
-            payload["ai_note"] = result["note"]
-        if result.get("compare_fallback") and payload.get("ai_note"):
-            payload["ai_note"] = f"{payload['ai_note']} Qwen wrote this after DeepSeek failed."
-        if status == "mismatch":
-            payload["mismatches"] = result.get("mismatches") or []
-    else:
-        payload["ai_label"] = "AI check unavailable" if status == "unavailable" else "AI"
-        payload["ai"] = "unavailable" if status == "unavailable" else ("pending" if status == "pending" else "checked")
-    return payload
+    return delivery_public_payloads(db, [receipt], viewer)[0]
 
 
 @router.get("/suppliers")
@@ -700,19 +644,15 @@ async def add_cost(
 
 @router.get("/deliveries")
 async def list_deliveries(
+    limit: int = 50,
+    offset: int = 0,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.get_current_user),
 ):
     require_module(db, current_user, "deliveries")
     restaurant = get_or_create_restaurant(db, current_user)
-    rows = (
-        db.query(models.DeliveryReceipt)
-        .filter(models.DeliveryReceipt.restaurant_id == restaurant.id)
-        .order_by(models.DeliveryReceipt.id.desc())
-        .limit(50)
-        .all()
-    )
-    return [_public_delivery(db, row, current_user) for row in rows]
+    rows = query_deliveries_page(db, restaurant.id, limit=limit, offset=offset)
+    return delivery_public_payloads(db, rows, current_user)
 
 
 @router.post("/deliveries", status_code=201)

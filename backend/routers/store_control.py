@@ -322,22 +322,35 @@ def _chef_public(db, chef: models.StoreChef) -> dict:
     }
 
 
-def _handover_public(db, handover: models.KitchenHandover, viewer: models.User) -> dict:
-    chef = db.query(models.StoreChef).filter(models.StoreChef.id == handover.chef_id).first()
-    creator = db.query(models.User).filter(models.User.id == handover.created_by_user_id).first()
-    lines = (
-        db.query(models.KitchenHandoverLine)
-        .filter(models.KitchenHandoverLine.handover_id == handover.id)
-        .order_by(models.KitchenHandoverLine.id.asc())
-        .all()
-    )
-    check = (
-        db.query(models.HandoverVisionCheck)
-        .filter(models.HandoverVisionCheck.handover_id == handover.id)
-        .order_by(models.HandoverVisionCheck.id.desc())
-        .first()
-    )
-    who = person_of(db, creator)
+def _handover_public(
+    db,
+    handover: models.KitchenHandover,
+    viewer: models.User,
+    *,
+    lookups=None,
+) -> dict:
+    if lookups is not None:
+        chef = lookups.chef(handover.chef_id)
+        creator = lookups._users.get(handover.created_by_user_id)
+        lines = sorted(handover.lines or [], key=lambda line: line.id)
+        check = lookups.handover_check(handover.id)
+        who = lookups.person_by_id(handover.created_by_user_id)
+    else:
+        chef = db.query(models.StoreChef).filter(models.StoreChef.id == handover.chef_id).first()
+        creator = db.query(models.User).filter(models.User.id == handover.created_by_user_id).first()
+        lines = (
+            db.query(models.KitchenHandoverLine)
+            .filter(models.KitchenHandoverLine.handover_id == handover.id)
+            .order_by(models.KitchenHandoverLine.id.asc())
+            .all()
+        )
+        check = (
+            db.query(models.HandoverVisionCheck)
+            .filter(models.HandoverVisionCheck.handover_id == handover.id)
+            .order_by(models.HandoverVisionCheck.id.desc())
+            .first()
+        )
+        who = person_of(db, creator)
     from services.approval_workflow import format_relative_nairobi
 
     created_at = _when(handover.created_at)
@@ -382,10 +395,15 @@ def _handover_public(db, handover: models.KitchenHandover, viewer: models.User) 
     return body
 
 
-def _spoilage_public(db, row: models.SpoilageRecord) -> dict:
-    chef = db.query(models.StoreChef).filter(models.StoreChef.id == row.chef_id).first()
-    creator = db.query(models.User).filter(models.User.id == row.user_id).first()
-    who = person_of(db, creator)
+def _spoilage_public(db, row: models.SpoilageRecord, *, lookups=None) -> dict:
+    if lookups is not None:
+        chef = lookups.chef(row.chef_id)
+        who = lookups.person_by_id(row.user_id)
+        creator = lookups._users.get(row.user_id)
+    else:
+        chef = db.query(models.StoreChef).filter(models.StoreChef.id == row.chef_id).first()
+        creator = db.query(models.User).filter(models.User.id == row.user_id).first()
+        who = person_of(db, creator)
     imported = getattr(row, "record_source", "live") == "import"
     return {
         "id": row.id,
@@ -409,20 +427,34 @@ def _spoilage_public(db, row: models.SpoilageRecord) -> dict:
     }
 
 
-def _close_public(db, row: models.DayClose) -> dict:
-    creator = db.query(models.User).filter(models.User.id == row.user_id).first()
-    confirmer = db.query(models.User).filter(models.User.id == row.confirmer_user_id).first() if row.confirmer_user_id else None
-    lines = (
-        db.query(models.DayCloseLine)
-        .filter(models.DayCloseLine.close_id == row.id)
-        .order_by(models.DayCloseLine.id.asc())
-        .all()
-    )
-    who = person_of(db, creator)
+def _close_public(db, row: models.DayClose, *, lookups=None) -> dict:
+    if lookups is not None:
+        creator = lookups._users.get(row.user_id)
+        confirmer = lookups._users.get(row.confirmer_user_id) if row.confirmer_user_id else None
+        lines = sorted(row.lines or [], key=lambda line: line.id)
+        who = lookups.person_by_id(row.user_id)
+    else:
+        creator = db.query(models.User).filter(models.User.id == row.user_id).first()
+        confirmer = (
+            db.query(models.User).filter(models.User.id == row.confirmer_user_id).first()
+            if row.confirmer_user_id
+            else None
+        )
+        lines = (
+            db.query(models.DayCloseLine)
+            .filter(models.DayCloseLine.close_id == row.id)
+            .order_by(models.DayCloseLine.id.asc())
+            .all()
+        )
+        who = person_of(db, creator)
     return {
         "id": row.id,
         "working_alone": bool(row.working_alone),
-        "confirmer_name": person_of(db, confirmer)["person_name"] if confirmer else None,
+        "confirmer_name": (
+            (lookups.person(confirmer) if lookups is not None else person_of(db, confirmer))["person_name"]
+            if confirmer
+            else None
+        ),
         "status": row.status,
         "created_by": creator.email if creator else None,
         "person_name": who["person_name"],
@@ -940,46 +972,37 @@ async def list_approvals(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.get_current_user),
 ):
+    from services.approval_feed_queries import (
+        FEED_EVENTS_CAP,
+        FeedLookups,
+        count_dishes_missing_recipes,
+        load_feed_rows,
+    )
+
     _require_approval_feed(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
-    spoilage = (
-        db.query(models.SpoilageRecord)
-        .filter(models.SpoilageRecord.restaurant_id == restaurant.id)
-        .order_by(models.SpoilageRecord.id.desc())
-        .limit(40)
-        .all()
-    )
-    closes = (
-        db.query(models.DayClose)
-        .filter(models.DayClose.restaurant_id == restaurant.id)
-        .order_by(models.DayClose.id.desc())
-        .limit(40)
-        .all()
-    )
-    handovers = (
-        db.query(models.KitchenHandover)
-        .filter(models.KitchenHandover.restaurant_id == restaurant.id)
-        .order_by(models.KitchenHandover.id.desc())
-        .limit(40)
-        .all()
-    )
-    costs = (
-        db.query(models.RunningCost)
-        .filter(models.RunningCost.restaurant_id == restaurant.id)
-        .order_by(models.RunningCost.id.desc())
-        .limit(40)
-        .all()
-    )
-    deliveries = (
-        db.query(models.DeliveryReceipt)
-        .filter(models.DeliveryReceipt.restaurant_id == restaurant.id)
-        .order_by(models.DeliveryReceipt.id.desc())
-        .limit(20)
-        .all()
+    feed_rows = load_feed_rows(db, restaurant.id)
+    spoilage = feed_rows["spoilage"]
+    closes = feed_rows["closes"]
+    handovers = feed_rows["handovers"]
+    costs = feed_rows["costs"]
+    deliveries = feed_rows["deliveries"]
+    zone_rows = feed_rows["zone_rows"]
+    purchase_orders = feed_rows["purchase_orders"]
+    lookups = FeedLookups(db)
+    lookups.warm(
+        user_ids=[*(r.user_id for r in spoilage), *(r.user_id for r in closes), *(r.confirmer_user_id for r in closes if r.confirmer_user_id), *(h.created_by_user_id for h in handovers), *(c.user_id for c in costs), *(d.received_by_user_id for d in deliveries), *(z.user_id for z in zone_rows)],
+        chef_ids=[*(r.chef_id for r in spoilage if r.chef_id), *(c.chef_id for c in closes if c.chef_id), *(h.chef_id for h in handovers if h.chef_id)],
+        handover_ids=[h.id for h in handovers],
+        receipt_ids=[d.id for d in deliveries],
+        zone_ids=[z.zone_id for z in zone_rows],
+        photo_ids=[z.id for z in zone_rows],
+        supplier_ids=[d.supplier_id for d in deliveries if d.supplier_id],
+        inventory_item_ids=[p.inventory_item_id for p in purchase_orders if p.inventory_item_id],
     )
     events = []
     for row in spoilage:
-        item = _spoilage_public(db, row)
+        item = _spoilage_public(db, row, lookups=lookups)
         item["user_id"] = row.user_id
         item["requester_user_id"] = row.user_id
         item["kind"] = "waste"
@@ -988,7 +1011,7 @@ async def list_approvals(
         item["action"] = _action_label(item)
         events.append(item)
     for row in closes:
-        item = _close_public(db, row)
+        item = _close_public(db, row, lookups=lookups)
         item["user_id"] = row.user_id
         item["requester_user_id"] = row.user_id
         item["kind"] = "close"
@@ -1005,7 +1028,7 @@ async def list_approvals(
         item["action"] = _action_label(item)
         events.append(item)
     for row in handovers:
-        item = _handover_public(db, row, current_user)
+        item = _handover_public(db, row, current_user, lookups=lookups)
         item["kind"] = "handover"
         item["requester_user_id"] = row.created_by_user_id
         item["user_id"] = row.created_by_user_id
@@ -1019,8 +1042,7 @@ async def list_approvals(
         item["action"] = _action_label(item)
         events.append(item)
     for row in costs:
-        creator = db.query(models.User).filter(models.User.id == row.user_id).first()
-        who = person_of(db, creator)
+        who = lookups.person_by_id(row.user_id)
         if row.status == "unknown" and row.delegated_to:
             actor = {
                 "owner": "owner",
@@ -1073,23 +1095,10 @@ async def list_approvals(
             "user_id": row.user_id,
             **who,
         })
-    zone_rows = (
-        db.query(models.StoreZoneDayPhoto)
-        .filter(models.StoreZoneDayPhoto.restaurant_id == restaurant.id)
-        .order_by(models.StoreZoneDayPhoto.id.desc())
-        .limit(40)
-        .all()
-    )
     for row in zone_rows:
-        creator = db.query(models.User).filter(models.User.id == row.user_id).first()
-        who = person_of(db, creator)
-        zone = db.query(models.StockZone).filter(models.StockZone.id == row.zone_id).first()
-        check = (
-            db.query(models.StoreZoneDayPhotoCheck)
-            .filter(models.StoreZoneDayPhotoCheck.photo_id == row.id)
-            .order_by(models.StoreZoneDayPhotoCheck.id.desc())
-            .first()
-        )
+        who = lookups.person_by_id(row.user_id)
+        zone = lookups.zone(row.zone_id)
+        check = lookups.zone_check(row.id)
         note = None
         if check and check.result_json:
             try:
@@ -1110,17 +1119,11 @@ async def list_approvals(
             **who,
         })
     for row in deliveries:
-        creator = db.query(models.User).filter(models.User.id == row.received_by_user_id).first()
-        who = person_of(db, creator)
-        supplier = db.query(models.Supplier).filter(models.Supplier.id == row.supplier_id).first()
-        lines = db.query(models.DeliveryReceiptLine).filter(models.DeliveryReceiptLine.receipt_id == row.id).all()
-        photo = db.query(models.DeliveryEvidencePhoto).filter(models.DeliveryEvidencePhoto.receipt_id == row.id).first()
-        check = (
-            db.query(models.DeliveryVisionCheck)
-            .filter(models.DeliveryVisionCheck.receipt_id == row.id)
-            .order_by(models.DeliveryVisionCheck.id.desc())
-            .first()
-        )
+        who = lookups.person_by_id(row.received_by_user_id)
+        supplier = lookups.supplier(row.supplier_id)
+        lines = lookups.delivery_lines(row.id)
+        photo = lookups.delivery_photo(row.id)
+        check = lookups.delivery_check(row.id)
         note = None
         if check and check.result_json:
             try:
@@ -1152,7 +1155,7 @@ async def list_approvals(
             "user_id": row.received_by_user_id,
             **who,
         })
-    from services.restock_workflow import build_invoice_draft, parse_draft_from_notes, po_for_owner_feed
+    from services.restock_workflow import po_for_owner_feed
 
     # Drafted restocks have no requester; name the storekeeper who keeps the store.
     store_keeper = db.query(models.User).filter(
@@ -1160,18 +1163,26 @@ async def list_approvals(
         models.User.staff_role == models.StaffRole.STOCKKEEPER,
         models.User.is_active.is_(True),
     ).order_by(models.User.id.asc()).first()
-
-    for row in db.query(models.PurchaseOrder).filter(
-        models.PurchaseOrder.restaurant_id == restaurant.id,
-        models.PurchaseOrder.status.in_(("PENDING", "APPROVED")),
-    ).all():
-        item = po_for_owner_feed(db, row, restaurant)
-        requester = (
-            db.query(models.User).filter(models.User.id == row.requested_by_user_id).first()
-            if row.requested_by_user_id
-            else store_keeper
+    if store_keeper:
+        lookups.warm(
+            user_ids=[store_keeper.id],
+            chef_ids=[],
+            handover_ids=[],
+            receipt_ids=[],
+            zone_ids=[],
+            photo_ids=[],
+            supplier_ids=[],
+            inventory_item_ids=[],
         )
-        who_req = person_of(db, requester) if requester else {"person_name": "Store", "person_email": ""}
+
+    for row in purchase_orders:
+        item = po_for_owner_feed(db, row, restaurant)
+        if row.requested_by_user_id:
+            who_req = lookups.person_by_id(row.requested_by_user_id)
+        elif store_keeper:
+            who_req = lookups.person_by_id(store_keeper.id)
+        else:
+            who_req = {"person_name": "Store", "person_email": "", "initial": "S"}
         item.update({
             "created_at": _when(row.ordered_at),
             "person_name": who_req["person_name"],
@@ -1183,12 +1194,30 @@ async def list_approvals(
             item["kind"] = "restock_place"
             item["action"] = "Place the supplier order"
         events.append(item)
-    for row in db.query(models.ScheduleChangeRequest).filter(
-        models.ScheduleChangeRequest.restaurant_id == restaurant.id,
-        models.ScheduleChangeRequest.status == "needs_approval",
-    ).all():
-        proposer = db.query(models.User).filter(models.User.id == row.proposed_by_user_id).first()
-        who = person_of(db, proposer) if proposer else {"person_name": "Manager", "person_email": ""}
+    # Schedule and insight queries are naturally small (status-filtered).
+    schedule_rows = (
+        db.query(models.ScheduleChangeRequest)
+        .filter(
+            models.ScheduleChangeRequest.restaurant_id == restaurant.id,
+            models.ScheduleChangeRequest.status == "needs_approval",
+        )
+        .limit(20)
+        .all()
+    )
+    schedule_user_ids = [r.proposed_by_user_id for r in schedule_rows if r.proposed_by_user_id]
+    if schedule_user_ids:
+        lookups.warm(
+            user_ids=schedule_user_ids,
+            chef_ids=[],
+            handover_ids=[],
+            receipt_ids=[],
+            zone_ids=[],
+            photo_ids=[],
+            supplier_ids=[],
+            inventory_item_ids=[],
+        )
+    for row in schedule_rows:
+        who = lookups.person_by_id(row.proposed_by_user_id) if row.proposed_by_user_id else {"person_name": "Manager", "person_email": "", "initial": "M"}
         events.append({
             "id": row.id,
             "kind": "schedule",
@@ -1321,15 +1350,11 @@ async def list_approvals(
         waste_quiet = False
     count = len(pending)
     attention = _count_needs(count)
-    dishes = db.query(models.MenuItem).filter(models.MenuItem.restaurant_id == restaurant.id).all()
-    missing_recipes = 0
-    for dish in dishes:
-        if db.query(models.MenuIngredient).filter(models.MenuIngredient.menu_item_id == dish.id).first() is None:
-            missing_recipes += 1
+    missing_recipes = count_dishes_missing_recipes(db, restaurant.id)
     return {
         "pending": pending,
         "bill_reminders": bill_reminders,
-        "events": events,
+        "events": events[:FEED_EVENTS_CAP],
         "timezone": RESTAURANT_TIMEZONE,
         "attention": {"count": count, "sentence": attention},
         "cards": [

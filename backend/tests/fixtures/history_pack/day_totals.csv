@@ -1,0 +1,4 @@
+service_date,paid_units,free_units,staff_units,discard_units,gross_till_kes,demo_inclusive_charge_reserve_kes,model_net_sales_kes,paid_food_kes,promo_food_kes,staff_food_kes,discard_food_kes,store_spoilage_kes,packaging_kes,payment_fees_kes,shared_overhead_kes,model_operating_result_kes,supplier_receipts_kes,supplier_payments_kes,closing_store_value_kes
+2026-09-01,5,1,1,1,8200,1230,6970,931.1981139867,147.40192955,164.3113011183,164.3113011183,12.6634792667,12,32.85,5609.367,-104.10312504,57522.35,0,92154.83887496
+2026-09-02,4,1,0,1,4200,630,3570,540,180,0,45,8.5,8,18,3200,-50,2100,1080,91500
+2026-09-03,3,1,0,0,2100,315,1785,210,70,0,0,0,6,10,2800,120,0,0,91450

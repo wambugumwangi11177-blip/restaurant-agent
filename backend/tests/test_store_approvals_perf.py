@@ -10,7 +10,7 @@ from sqlalchemy import event
 import models
 from services.platform_history_import import apply_history_pack, extract_history_csvs
 from tests.factories import seed_owner
-from tests.test_platform_history_import import _history_zip
+from tests.test_platform_history_import import _real_history_zip
 from time_utils import utcnow
 
 
@@ -88,7 +88,7 @@ def aviary_scale_restaurant(db_session):
             )
         )
     db_session.commit()
-    files = extract_history_csvs(_history_zip())
+    files = extract_history_csvs(_real_history_zip())
     apply_history_pack(db_session, restaurant.id, owner, files)
     db_session.commit()
     return owner, restaurant, headers, dish_count

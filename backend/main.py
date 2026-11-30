@@ -120,13 +120,16 @@ def on_startup():
     from startup_checks import enforce_startup_checks
     enforce_startup_checks()
 
-    # 1. Init DB tables
-    from database import init_db
-    try:
-        init_db()
-        logger.info("[OK] Database tables initialised")
-    except Exception as e:
-        logger.warning(f"[WARN] DB init deferred: {e}")
+    # 1. Schema — production Postgres must come from Alembic only (see Dockerfile).
+    from database import init_db, schema_uses_create_all
+    if schema_uses_create_all():
+        try:
+            init_db()
+            logger.info("[OK] Database tables initialised (create_all)")
+        except Exception as e:
+            logger.warning(f"[WARN] DB init deferred: {e}")
+    else:
+        logger.info("[OK] Skipping create_all — expecting Alembic migrations")
 
     # 1b. Env-gated, idempotent Demo Restaurant tenant. The live Postgres is
     #     private to Railway, so the tenant is created from inside the service

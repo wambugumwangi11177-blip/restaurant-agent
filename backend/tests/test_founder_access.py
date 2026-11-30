@@ -45,6 +45,32 @@ def test_staff_cannot_use_founder_routes(client, db_session):
     assert client.get("/api/v1/founder/restaurants", headers=_auth(_token(jack))).status_code == 403
 
 
+def test_founder_can_queue_platform_import(client, db_session, monkeypatch):
+    tenant, owner, restaurant = _tenant(db_session, "Eleven", "owner-fi@eleven.leviii")
+    founder = _founder(db_session, tenant, "founder-import@leviii.ai")
+    monkeypatch.setenv("COMPANY_OS_SERVICE_TOKEN", "")
+    tiny_zip = b"PK\x05\x06" + b"\x00" * 18
+    denied_other = client.post(
+        "/api/v1/admin/platform/restaurants",
+        headers=_auth(_token(founder)),
+        json={"tenant_name": "X", "restaurant_name": "Y"},
+    )
+    assert denied_other.status_code in (401, 403)
+    queued = client.post(
+        f"/api/v1/admin/platform/restaurants/{restaurant.id}/import/confirm",
+        headers=_auth(_token(founder)),
+        files={"file": ("bad.zip", tiny_zip, "application/zip")},
+    )
+    assert queued.status_code != 403, queued.text
+    audit = (
+        db_session.query(models.StaffEntryAudit)
+        .filter_by(restaurant_id=restaurant.id, action="founder_platform_import")
+        .count()
+    )
+    if queued.status_code == 202:
+        assert audit >= 1
+
+
 def test_founder_cannot_mutate_store_data(client, db_session):
     tenant, _, restaurant = _tenant(db_session, "Eleven", "owner-m@eleven.leviii")
     founder = _founder(db_session, tenant)

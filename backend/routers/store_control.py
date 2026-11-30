@@ -357,9 +357,16 @@ def _handover_public(
     body = {
         "id": handover.id,
         "record_source": getattr(handover, "record_source", "live") or "live",
-        "chef_name": chef.name if chef else ("Imported" if getattr(handover, "record_source", "") == "import" else None),
+        "chef_name": (
+            chef.name
+            if chef
+            else (getattr(handover, "import_accepted_by", None) or ("Imported" if getattr(handover, "record_source", "") == "import" else None))
+        ),
         "created_by": creator.email if creator else None,
-        "person_name": who["person_name"],
+        "person_name": (
+            getattr(handover, "import_issued_by", None)
+            or who["person_name"]
+        ),
         "person_email": who["person_email"],
         "initial": who["initial"],
         "created_at": created_at,

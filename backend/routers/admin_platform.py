@@ -12,11 +12,11 @@ from sqlalchemy.orm import Session
 
 import handover
 import models
-from admin_platform_auth import require_platform_admin
+from admin_platform_auth import require_platform_admin, require_platform_import_actor
 from database import get_db
 from eleven_import import build_template, parse_csv, parse_xlsx, preview_payload
 from restaurant_scope import get_restaurant_by_id
-from services.demo_date_shift import tenant_allows_demo_shift
+from services.demo_date_shift import demo_tenant_from_name, tenant_allows_demo_shift
 from services.platform_history_import import is_history_pack, preview_history_pack
 from services.platform_import_runner import enqueue_platform_import, run_platform_import_job
 from staff_audit import record_entry
@@ -130,7 +130,7 @@ def create_restaurant(
     name = body.tenant_name.strip()
     if db.query(models.Tenant).filter(func.lower(models.Tenant.name) == name.lower()).first():
         raise HTTPException(status_code=409, detail="A client with this name already exists.")
-    tenant = models.Tenant(name=name)
+    tenant = models.Tenant(name=name, is_demo_tenant=demo_tenant_from_name(name))
     db.add(tenant)
     db.flush()
     restaurant = models.Restaurant(
@@ -242,7 +242,7 @@ def list_import_runs(
 
 
 @router.get("/import/template")
-def platform_import_template(_actor: models.User = Depends(require_platform_admin)):
+def platform_import_template(_actor: models.User = Depends(require_platform_import_actor)):
     return Response(
         content=build_template(),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -256,7 +256,7 @@ async def platform_import_preview(
     file: UploadFile = File(...),
     sheet: str | None = Form(default=None),
     db: Session = Depends(get_db),
-    _actor: models.User = Depends(require_platform_admin),
+    _actor: models.User = Depends(require_platform_import_actor),
 ):
     get_restaurant_by_id(db, restaurant_id)
     parsed = _parse(file.filename or "", await _read_upload(file), sheet)
@@ -271,11 +271,11 @@ async def platform_import_confirm(
     sheet: str | None = Form(default=None),
     align_sales_to_yesterday: bool = Form(default=False),
     db: Session = Depends(get_db),
-    actor: models.User = Depends(require_platform_admin),
+    actor: models.User = Depends(require_platform_import_actor),
 ):
     restaurant = get_restaurant_by_id(db, restaurant_id)
     tenant = db.query(models.Tenant).filter(models.Tenant.id == restaurant.tenant_id).first()
-    if align_sales_to_yesterday and not tenant_allows_demo_shift(tenant.name if tenant else ""):
+    if align_sales_to_yesterday and not tenant_allows_demo_shift(tenant):
         raise HTTPException(status_code=400, detail="Date shift is only for demo tenants.")
     data = await _read_upload(file)
     try:
@@ -291,6 +291,21 @@ async def platform_import_confirm(
         sheet=sheet,
         align_sales_to_yesterday=align_sales_to_yesterday,
     )
+    if getattr(actor, "is_founder", False):
+        record_entry(
+            db,
+            restaurant.id,
+            actor,
+            "founder_platform_import",
+            "import",
+            f"Founder {actor.email} queued platform import {file.filename or 'upload'}.",
+            detail={
+                "job_id": job.id,
+                "align_sales_to_yesterday": align_sales_to_yesterday,
+                "import_kind": job.import_kind,
+            },
+        )
+        db.commit()
     background_tasks.add_task(run_platform_import_job, job.id)
     return {"job_id": job.id, "status": job.status}
 
@@ -300,7 +315,7 @@ def platform_import_job_status(
     restaurant_id: int,
     job_id: int,
     db: Session = Depends(get_db),
-    _actor: models.User = Depends(require_platform_admin),
+    _actor: models.User = Depends(require_platform_import_actor),
 ):
     get_restaurant_by_id(db, restaurant_id)
     job = (

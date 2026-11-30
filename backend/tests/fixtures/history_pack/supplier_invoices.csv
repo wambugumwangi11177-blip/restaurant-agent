@@ -1,0 +1,4 @@
+invoice_id,invoice_date,supplier,po_id,grn_id,invoice_face_kes,accepted_value_kes,due_date,payment_date,payment_ref,paid_kes,open_payable_kes
+INV-P-260901,2026-09-01,Mtoni Produce Co.,PO-P-260901,GR-P-260901,761.24,761.24,2026-09-05,2026-09-05,PAY-P-260901,761.24,0
+INV-OPEN-P-260831,2026-08-31,Mtoni Produce Co.,PO-OPEN-P-260831,GR-OPEN-P-260831,35,35,2026-09-01,2026-08-31,PAY-OPEN-P-260831,35,0
+INV-A-260902,2026-09-02,Kenchic,PO-A-260902,GR-A-260902,1080,1080,2026-09-06,2026-09-06,PAY-A-260902,1080,0

@@ -1,0 +1,4 @@
+service_date,batch_id,sku,offering,station,issued_note,units_prepared,paid_units,free_units,staff_units,discarded_units,input_mass_g,finished_mass_g,cook_or_service_loss_g,actual_finished_g_per_unit,ingredient_cost_kes,food_kes_per_prepared_unit,food_on_paid_kes,food_on_free_kes,staff_food_kes,discard_food_kes,gross_till_kes,packaging_kes,tender_fee_kes,kitchen_or_bar_handed_by,service_received_by,first_till_line
+2026-09-01,B-260901-B369,B369,Basil Caprioska — Glass,Bar,X-260901-B369,2,1,1,0,0,341.36,338.41,2.95,169.205,294.8038591,147.40192955,147.40192955,147.40192955,0,0,900,0,0,Barasa T.,Kamau N.,T-260901-0002-0002
+2026-09-02,B-260902-B120,B120,Grilled chicken plate,Kitchen,X-260902-B120,4,3,1,0,0,920,910,10,227.5,720,180,540,180,0,0,2400,40,0,Chef Lina,Kamau N.,T-260902-0001-0001
+2026-09-03,B-260903-B088,B088,Mango smoothie,Bar,X-260903-B088,3,2,1,0,0,510,505,5,168.33,210,70,140,70,0,0,1050,15,0,Barasa T.,Kamau N.,T-260903-0003-0001

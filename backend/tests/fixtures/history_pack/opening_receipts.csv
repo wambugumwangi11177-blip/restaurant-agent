@@ -1,0 +1,4 @@
+received_date,supplier,po_id,delivery_note,grn_id,supplier_invoice_id,receipt_line,ingredient_id,ingredient,buy_unit,accepted_qty,supplier_price_kes,invoice_line_kes,payment_date,store_unit,accepted_store_qty,consumed_before_period_qty,opening_qty,opening_value_kes
+2026-08-31,Mtoni Produce Co.,PO-OPEN-P-260831,DN-OPEN-P-260831,GR-OPEN-P-260831,INV-OPEN-P-260831,GR-OPEN-P-260831-papaya,papaya,Green papaya,kg,0.25,140,35,2026-08-31,g,250,125,125,17.5
+2026-09-02,Kenchic,PO-A-260902,DN-A-260902,GR-A-260902,INV-A-260902,GR-A-260902-chkn,chkn,Chicken breast,kg,2,540,1080,2026-09-02,kg,2,0,2,1080
+2026-09-01,Mtoni Produce Co.,PO-P-260901,DN-P-260901,GR-P-260901,INV-P-260901,GR-P-260901-mix,papaya,Green papaya,kg,1.2,380,456,2026-09-01,g,1200,0,1200,1520

@@ -1,0 +1,4 @@
+service_date,stock_key,ingredient_id,ingredient,unit,opening_qty,accepted_qty,raw_to_prep_qty,spoiled_qty,closing_qty,opening_value_kes,receipts_kes,weighted_kes_per_buy_unit,issued_kes,spoilage_kes,closing_value_kes,latest_grn
+2026-09-01,260901-papaya,papaya,Green papaya,g,125,0,0,0,125,17.5,0,140,0,0,17.5,GR-OPEN-P-260831
+2026-09-01,260901-smir,smir,Smirnoff Red,ml,500,0,88.53,0,411.47,259,0,2593.44,229.6,0,1066.55,GR-P-260901
+2026-09-02,260902-papaya,papaya,Green papaya,g,125,0,70,50,5,17.5,0,140,9.8,7,0.7,GR-OPEN-P-260831

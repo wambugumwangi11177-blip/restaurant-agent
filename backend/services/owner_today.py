@@ -40,33 +40,26 @@ def today_sales_snapshot(db: Session, restaurant_id: int, now=None) -> dict:
     """Paid, non-cancelled orders created from Nairobi midnight through now."""
     now = now or utcnow()
     start = eat_day_start(now)
-    base_q = _paid_orders_q(db, restaurant_id, start, now)
-    revenue_cents = int(
-        db.query(func.coalesce(func.sum(models.Order.total), 0))
-        .filter(
-            models.Order.restaurant_id == restaurant_id,
-            models.Order.created_at >= start,
-            models.Order.created_at <= now,
-            models.Order.is_paid.is_(True),
-            models.Order.status != models.OrderStatus.CANCELLED,
-        )
-        .scalar()
-        or 0
+    from sqlalchemy import case
+
+    cash_case = case(
+        (models.Order.payment_method == models.PaymentMethod.CASH, models.Order.total),
+        else_=0,
     )
-    tickets = base_q.count()
-    cash_cents = int(
-        db.query(func.coalesce(func.sum(models.Order.total), 0))
-        .filter(
-            models.Order.restaurant_id == restaurant_id,
-            models.Order.created_at >= start,
-            models.Order.created_at <= now,
-            models.Order.is_paid.is_(True),
-            models.Order.status != models.OrderStatus.CANCELLED,
-            models.Order.payment_method == models.PaymentMethod.CASH,
-        )
-        .scalar()
-        or 0
-    )
+    revenue_cents, tickets, cash_cents = db.query(
+        func.coalesce(func.sum(models.Order.total), 0),
+        func.count(models.Order.id),
+        func.coalesce(func.sum(cash_case), 0),
+    ).filter(
+        models.Order.restaurant_id == restaurant_id,
+        models.Order.created_at >= start,
+        models.Order.created_at <= now,
+        models.Order.is_paid.is_(True),
+        models.Order.status != models.OrderStatus.CANCELLED,
+    ).one()
+    revenue_cents = int(revenue_cents or 0)
+    tickets = int(tickets or 0)
+    cash_cents = int(cash_cents or 0)
     mpesa_cents = revenue_cents - cash_cents
     note = None
     if revenue_cents > 0 and cash_cents == 0:

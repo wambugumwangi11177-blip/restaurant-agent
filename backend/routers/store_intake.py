@@ -921,6 +921,9 @@ async def mark_cost_paid(
         entity_id=row.id,
         detail={"mpesa_code": bool(cleaned), "has_receipt": bool(pay_key)},
     )
+    from services.approval_workflow import resolve_reminder
+
+    resolve_reminder(db, restaurant.id, "bill_due", row.id)
     db.commit()
     body = _cost_public(row, current_user)
     body["message"] = "Marked paid."

@@ -161,7 +161,10 @@ async def save_weekly_slots(
             status="needs_approval",
         )
         db.add(req)
-        db.commit()
+        db.flush()
+        from services.approval_workflow import ensure_reminder_row
+
+        ensure_reminder_row(db, restaurant.id, "schedule", req.id, current_user.id)
         return {"status": "needs_owner_approval", "warnings": warnings, "request_id": req.id}
     db.query(models.StaffWeeklyShift).filter(
         models.StaffWeeklyShift.restaurant_id == restaurant.id,

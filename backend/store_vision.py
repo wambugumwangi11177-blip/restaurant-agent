@@ -202,6 +202,10 @@ def run_check(db, receipt_id: int) -> None:
             entity_id=receipt.id,
             detail={"label": "AI", "message": "AI check unavailable"},
         )
+        if getattr(receipt, "record_source", "live") != "import":
+            from services.approval_workflow import ensure_reminder_row
+
+            ensure_reminder_row(db, receipt.restaurant_id, "delivery", receipt.id, receipt.received_by_user_id)
     else:
         record_entry(
             db, receipt.restaurant_id, user, "delivery_ai_match", "delivery_receipt",
@@ -209,6 +213,9 @@ def run_check(db, receipt_id: int) -> None:
             entity_id=receipt.id,
             detail={"label": "AI", "note": result["note"]},
         )
+        from services.approval_workflow import resolve_reminder
+
+        resolve_reminder(db, receipt.restaurant_id, "delivery", receipt.id)
 
 
 def run_handover_check(db, handover_id: int) -> None:
@@ -284,6 +291,10 @@ def run_handover_check(db, handover_id: int) -> None:
             entity_id=handover.id,
             detail={"label": "AI", "message": "AI check unavailable"},
         )
+        if getattr(handover, "record_source", "live") != "import":
+            from services.approval_workflow import ensure_reminder_row
+
+            ensure_reminder_row(db, handover.restaurant_id, "handover", handover.id, handover.created_by_user_id)
     else:
         record_entry(
             db, handover.restaurant_id, user, "handover_ai_match", "kitchen_handover",
@@ -291,6 +302,9 @@ def run_handover_check(db, handover_id: int) -> None:
             entity_id=handover.id,
             detail={"label": "AI", "note": result["note"]},
         )
+        from services.approval_workflow import resolve_reminder
+
+        resolve_reminder(db, handover.restaurant_id, "handover", handover.id)
 
 
 def run_handover_check_safe(handover_id: int) -> None:
@@ -391,6 +405,14 @@ def run_zone_photo_check(db, photo_id: int) -> None:
     check.model_name = f"{vision} + {compare_name}".strip(" +")
     check.result_json = json.dumps(result)
     check.compared_at = utcnow()
+    if status in ("mismatch", "unavailable"):
+        from services.approval_workflow import ensure_reminder_row
+
+        ensure_reminder_row(db, photo.restaurant_id, "zone_photo", photo.id, photo.user_id)
+    else:
+        from services.approval_workflow import resolve_reminder
+
+        resolve_reminder(db, photo.restaurant_id, "zone_photo", photo.id)
     if user is None:
         return
     action = f"zone_{photo.phase}_ai_{'mismatch' if status == 'mismatch' else 'match' if status == 'match' else 'unavailable'}"

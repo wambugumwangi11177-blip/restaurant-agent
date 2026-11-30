@@ -199,7 +199,8 @@ def test_aviary_scale_calls_under_two_seconds(client, db_session):
         )
         assert response.status_code == 200, path
         assert elapsed < 2.0, f"{path} took {elapsed:.2f}s"
-        assert len(statements) <= 120, f"{path} emitted {len(statements)} SQL"
+        cap = 25 if path.endswith("/money/board") else 120
+        assert len(statements) <= cap, f"{path} emitted {len(statements)} SQL"
 
     oct_pnl = client.get("/api/v1/eleven/money/pnl/monthly/2026-10", headers=headers).json()
     nov_pnl = client.get("/api/v1/eleven/money/pnl/monthly/2026-11", headers=headers).json()

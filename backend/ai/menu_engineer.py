@@ -100,7 +100,12 @@ def _menu_optimization_score(classifications: Counter, avg_food_cost: float,
 # ─────────────────────────────────────────────────────────────────────────────
 # MAIN ENTRY POINT
 # ─────────────────────────────────────────────────────────────────────────────
-def get_menu_engineering(db: Session, restaurant_id: int, recipe_costs: dict[int, int] | None = None) -> dict:
+def get_menu_engineering(
+    db: Session,
+    restaurant_id: int,
+    recipe_costs: dict[int, int] | None = None,
+    now=None,
+) -> dict:
     """Exhaustive menu engineering analysis."""
     items = db.query(models.MenuItem).filter(
         models.MenuItem.restaurant_id == restaurant_id
@@ -120,22 +125,24 @@ def get_menu_engineering(db: Session, restaurant_id: int, recipe_costs: dict[int
     # Anchored to the restaurant's most recent order, not wall-clock time —
     # see ai/analysis_clock.py. Historical/imported data that doesn't extend
     # to today would otherwise make every window below empty.
-    now = analysis_anchor(db, restaurant_id)
+    if now is None:
+        now = analysis_anchor(db, restaurant_id)
     seven_days_ago = now - timedelta(days=7)
     thirty_days_ago = now - timedelta(days=30)
 
-    # ── Pre-fetch order data for the analysis window, in bulk ──
-    # Bounded to 30 days 2026-07-08. This GROUP BY previously spanned the
-    # restaurant's ENTIRE order history (~107k orders / 200k+ order_items in
-    # prod) on every AI-dashboard load — the one hot-path query that never got
-    # the 30-day bound the other modules were given. It also made "popularity"
-    # mean all-time volume while the trend detection below compared 7-day
-    # against 8-to-30-day windows, so a long-dead item still counted as a Star.
+    # One grouped read covers the 30-day totals and the 7-day vs older split.
+    # Bounded to 30 days so imported history does not scan the whole ledger.
+    from sqlalchemy import case
+
+    recent_qty = func.sum(
+        case((models.Order.created_at >= seven_days_ago, models.OrderItem.quantity), else_=0)
+    )
     order_data = (
         db.query(
             models.OrderItem.menu_item_id,
             func.sum(models.OrderItem.quantity).label("qty"),
             func.sum(models.OrderItem.quantity * models.OrderItem.unit_price).label("revenue"),
+            recent_qty.label("recent_qty"),
         )
         .join(models.Order)
         .filter(
@@ -146,43 +153,10 @@ def get_menu_engineering(db: Session, restaurant_id: int, recipe_costs: dict[int
         .group_by(models.OrderItem.menu_item_id)
         .all()
     )
-    order_counts = {r[0]: int(r[1]) for r in order_data}
-    revenue_map = {r[0]: int(r[2]) for r in order_data}
-
-    # Recent 7-day data for trend detection
-    recent_data = (
-        db.query(
-            models.OrderItem.menu_item_id,
-            func.sum(models.OrderItem.quantity).label("qty"),
-        )
-        .join(models.Order)
-        .filter(
-            models.Order.restaurant_id == restaurant_id,
-            models.Order.status != models.OrderStatus.CANCELLED,
-            models.Order.created_at >= seven_days_ago,
-        )
-        .group_by(models.OrderItem.menu_item_id)
-        .all()
-    )
-    recent_counts = {r[0]: int(r[1]) for r in recent_data}
-
-    # Older data (days 8-30) for comparison
-    older_data = (
-        db.query(
-            models.OrderItem.menu_item_id,
-            func.sum(models.OrderItem.quantity).label("qty"),
-        )
-        .join(models.Order)
-        .filter(
-            models.Order.restaurant_id == restaurant_id,
-            models.Order.status != models.OrderStatus.CANCELLED,
-            models.Order.created_at >= thirty_days_ago,
-            models.Order.created_at < seven_days_ago,
-        )
-        .group_by(models.OrderItem.menu_item_id)
-        .all()
-    )
-    older_counts = {r[0]: int(r[1]) for r in older_data}
+    order_counts = {r[0]: int(r[1] or 0) for r in order_data}
+    revenue_map = {r[0]: int(r[2] or 0) for r in order_data}
+    recent_counts = {r[0]: int(r[3] or 0) for r in order_data}
+    older_counts = {item_id: order_counts[item_id] - recent_counts.get(item_id, 0) for item_id in order_counts}
 
     # Hour-of-day data for time-of-day analysis.
     # Uses SQLAlchemy's cross-dialect extract() — NOT func.strftime(), which

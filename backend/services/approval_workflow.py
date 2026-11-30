@@ -28,6 +28,7 @@ _ACTOR_ROLE: dict[str, str] = {
     "day_close_stock": "stockkeeper",
     "day_close_cash": "controller",
     "insight": "owner",
+    "bill_due": "owner",
     "register_open": "controller",
     "register_close": "controller",
 }
@@ -49,6 +50,7 @@ _TYPE_LABEL: dict[str, str] = {
     "day_close_stock": "Stock close",
     "day_close_cash": "Cash close",
     "insight": "What we noticed",
+    "bill_due": "Bill due",
     "register_open": "Opening float",
     "register_close": "Drawer count",
 }
@@ -295,6 +297,142 @@ def process_due_reminders(db: Session, restaurant_id: int) -> None:
             row.last_sent_at = now
             row.stage = idx + 1
             db.commit()
+
+
+_BACKFILL_LIMIT = 200
+
+
+def backfill_missing_reminders(db: Session) -> int:
+    """Insert reminder rows for pending items that never got one at write time.
+
+    Does not notify. The scheduler's due-reminder pass sends the first stage.
+    One insert for the whole batch, so a read of the approvals feed stays read-only.
+    """
+    from bill_schedule import business_today, reminder_bucket
+
+    wanted: list[tuple] = []
+
+    def add(restaurant_id, kind, entity_id, requester_id, role="owner"):
+        if entity_id is None:
+            return
+        wanted.append((int(restaurant_id), kind, int(entity_id), requester_id, role))
+
+    for row in (
+        db.query(models.ScheduleChangeRequest)
+        .filter(models.ScheduleChangeRequest.status == "needs_approval")
+        .limit(_BACKFILL_LIMIT)
+    ):
+        add(row.restaurant_id, "schedule", row.id, row.proposed_by_user_id)
+    for row in (
+        db.query(models.PurchaseOrder)
+        .filter(models.PurchaseOrder.status == "PENDING")
+        .limit(_BACKFILL_LIMIT)
+    ):
+        add(row.restaurant_id, "restock", row.id, row.requested_by_user_id)
+    for row in (
+        db.query(models.DeliveryReceipt)
+        .filter(
+            models.DeliveryReceipt.record_source != "import",
+            models.DeliveryReceipt.owner_review_status == "needs_approval",
+        )
+        .limit(_BACKFILL_LIMIT)
+    ):
+        add(row.restaurant_id, "delivery", row.id, row.received_by_user_id)
+    for row in (
+        db.query(models.DeliveryReceipt)
+        .join(models.DeliveryVisionCheck, models.DeliveryVisionCheck.receipt_id == models.DeliveryReceipt.id)
+        .filter(
+            models.DeliveryReceipt.record_source != "import",
+            models.DeliveryVisionCheck.status == "unavailable",
+            models.DeliveryReceipt.owner_review_status.notin_(("approved", "declined")),
+        )
+        .limit(_BACKFILL_LIMIT)
+    ):
+        add(row.restaurant_id, "delivery", row.id, row.received_by_user_id)
+    for row in (
+        db.query(models.KitchenHandover)
+        .filter(
+            models.KitchenHandover.record_source != "import",
+            models.KitchenHandover.owner_review_status == "needs_approval",
+        )
+        .limit(_BACKFILL_LIMIT)
+    ):
+        add(row.restaurant_id, "handover", row.id, row.created_by_user_id)
+    for row in (
+        db.query(models.KitchenHandover)
+        .join(models.HandoverVisionCheck, models.HandoverVisionCheck.handover_id == models.KitchenHandover.id)
+        .filter(
+            models.KitchenHandover.record_source != "import",
+            models.HandoverVisionCheck.status == "unavailable",
+            models.KitchenHandover.owner_review_status.notin_(("approved", "declined")),
+        )
+        .limit(_BACKFILL_LIMIT)
+    ):
+        add(row.restaurant_id, "handover", row.id, row.created_by_user_id)
+    for photo in (
+        db.query(models.StoreZoneDayPhoto)
+        .join(models.StoreZoneDayPhotoCheck, models.StoreZoneDayPhotoCheck.photo_id == models.StoreZoneDayPhoto.id)
+        .filter(models.StoreZoneDayPhotoCheck.status.in_(("mismatch", "unavailable")))
+        .limit(_BACKFILL_LIMIT)
+    ):
+        add(photo.restaurant_id, "zone_photo", photo.id, photo.user_id)
+    today = business_today()
+    for row in (
+        db.query(models.RunningCost)
+        .filter(
+            models.RunningCost.status == "approved",
+            models.RunningCost.payment_state == "unpaid",
+            models.RunningCost.next_due_on.isnot(None),
+        )
+        .limit(_BACKFILL_LIMIT)
+    ):
+        if reminder_bucket(row.next_due_on, row.payment_state, row.status, today, row.remind_days or 3):
+            add(row.restaurant_id, "bill_due", row.id, row.user_id)
+
+    if not wanted:
+        return 0
+    restaurant_ids = {item[0] for item in wanted}
+    kinds = {item[1] for item in wanted}
+    existing = {
+        (row.restaurant_id, row.kind, row.entity_id): row
+        for row in db.query(models.ApprovalReminder).filter(
+            models.ApprovalReminder.restaurant_id.in_(restaurant_ids),
+            models.ApprovalReminder.kind.in_(kinds),
+        )
+    }
+    inserted = 0
+    seen = set()
+    for restaurant_id, kind, entity_id, requester_id, role in wanted:
+        key = (restaurant_id, kind, entity_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        current = existing.get(key)
+        if current is not None:
+            if current.resolved_at is None:
+                continue
+            current.resolved_at = None
+            current.stage = 0
+            current.last_sent_at = None
+            current.created_at = utcnow()
+            inserted += 1
+            if inserted >= _BACKFILL_LIMIT:
+                break
+            continue
+        db.add(models.ApprovalReminder(
+            restaurant_id=restaurant_id,
+            kind=kind,
+            entity_id=entity_id,
+            requester_user_id=requester_id,
+            actor_staff_role=role,
+            stage=0,
+        ))
+        inserted += 1
+        if inserted >= _BACKFILL_LIMIT:
+            break
+    if inserted:
+        db.commit()
+    return inserted
 
 
 def process_all_due_reminders(db: Session) -> int:

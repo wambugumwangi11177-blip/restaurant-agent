@@ -151,8 +151,26 @@ def _biz(ctx: HistoryImportContext, row: dict[str, str]) -> date | None:
     return ctx.shifted(raw) if raw else None
 
 
-def _created(ctx: HistoryImportContext, row: dict[str, str], biz: date | None) -> datetime:
-    return ctx.shifted_dt(_event_timestamp(row, biz))
+def _created(ctx: HistoryImportContext, row: dict[str, str]) -> datetime:
+    """One shift pass: build timestamp from raw CSV dates, then apply align delta."""
+    raw_biz = _service_date(row)
+    return ctx.shifted_dt(_event_timestamp(row, raw_biz))
+
+
+def _shifted_calendar(
+    ctx: HistoryImportContext, row: dict[str, str], *field_names: str
+) -> date | None:
+    raw = _as_date(_field(row, *field_names))
+    return ctx.shifted(raw) if raw else None
+
+
+def _shifted_instant(
+    ctx: HistoryImportContext, row: dict[str, str], *field_names: str, default_time: time = time(12, 0)
+) -> datetime | None:
+    raw = _as_date(_field(row, *field_names))
+    if raw is None:
+        return None
+    return ctx.shifted_dt(_nairobi_to_utc(raw, default_time))
 
 
 def apply_history_pack(
@@ -216,7 +234,7 @@ def _import_expenses(ctx: HistoryImportContext, rows: list[dict[str, str]], part
             kes = _number(_field(row, "expense_kes", "expense kes", "amount_kes", "expense amount kes")) or 0.0
             fraction = _number(_field(row, "quantity", "month_fraction", "qty")) or 1.0
             amount = _kes_to_cents(kes * fraction)
-            created = _created(ctx, row, biz)
+            created = _created(ctx, row)
             pending.append(
                 models.RestaurantExpense(
                     restaurant_id=ctx.restaurant_id,
@@ -254,7 +272,7 @@ def _import_handovers(ctx: HistoryImportContext, rows: list[dict[str, str]], par
             continue
         first = lines[0][1]
         biz = _biz(ctx, first)
-        created = _created(ctx, first, biz)
+        created = _created(ctx, first)
         issued = _field(first, "issued_by", "received by", "issued_by_name")
         accepted = _field(first, "accepted_by", "accepted_by_name", "chef_name")
         issuer = ctx.staff_by_name(issued) if issued else None
@@ -317,7 +335,7 @@ def _import_production(ctx: HistoryImportContext, rows: list[dict[str, str]], pa
                 part["skipped"] += 1
                 continue
             portions = _number(_field(row, "units_prepared", "portions", "quantity", "qty")) or 0.0
-            created = _created(ctx, row, biz)
+            created = _created(ctx, row)
             pending.append(
                 models.KitchenProductionBatch(
                     restaurant_id=ctx.restaurant_id,
@@ -353,17 +371,19 @@ def _import_invoices(ctx: HistoryImportContext, rows: list[dict[str, str]], part
                 raise ValueError(f"No GRN matching {grn!r}")
             if inv:
                 receipt.invoice_reference = inv
-            inv_date = ctx.shifted(_as_date(_field(row, "invoice_date", "invoice_date", "issued_date")))
-            if inv_date and not receipt.received_at:
-                receipt.received_at = ctx.shifted_dt(_nairobi_to_utc(inv_date, time(9, 0)))
-            due = ctx.shifted(_as_date(_field(row, "due_date", "invoice_due", "due_on", "credit days")))
+            inv_instant = _shifted_instant(
+                ctx, row, "invoice_date", "invoice_date", "issued_date", default_time=time(9, 0)
+            )
+            if inv_instant and not receipt.received_at:
+                receipt.received_at = inv_instant
+            due = _shifted_calendar(ctx, row, "due_date", "invoice_due", "due_on", "credit days")
             if due:
                 receipt.invoice_due_on = due
-            paid_raw = _field(row, "payment_date", "paid_date", "paid_at", "invoice_paid")
-            if paid_raw:
-                paid_day = ctx.shifted(_as_date(paid_raw))
-                if paid_day:
-                    receipt.invoice_paid_at = ctx.shifted_dt(_nairobi_to_utc(paid_day, time(17, 0)))
+            paid_instant = _shifted_instant(
+                ctx, row, "payment_date", "paid_date", "paid_at", "invoice_paid", default_time=time(17, 0)
+            )
+            if paid_instant:
+                receipt.invoice_paid_at = paid_instant
             ctx.mark("history_invoices", key)
             part["inserted"] += 1
         except Exception as exc:
@@ -389,7 +409,7 @@ def _import_opening_receipts(ctx: HistoryImportContext, rows: list[dict[str, str
         first = lines[0][1]
         raw_biz = _service_date(first) or _as_date(_field(first, "received_date"))
         biz = ctx.shifted(raw_biz)
-        received_at = _created(ctx, first, biz)
+        received_at = _created(ctx, first)
         supplier = ctx.supplier_by_name(_field(first, "supplier", "supplier_name"))
         receipt = models.DeliveryReceipt(
             restaurant_id=ctx.restaurant_id,
@@ -446,7 +466,7 @@ def _import_daily_store(ctx: HistoryImportContext, rows: list[dict[str, str]], p
             continue
         first = lines[0][1]
         biz = _biz(ctx, first)
-        created = _created(ctx, first, biz)
+        created = _created(ctx, first)
         close = models.DayClose(
             restaurant_id=ctx.restaurant_id,
             user_id=ctx.user.id,
@@ -523,7 +543,7 @@ def _import_day_totals(ctx: HistoryImportContext, rows: list[dict[str, str]], pa
             if ctx.key_taken("history_day_totals", key):
                 part["skipped"] += 1
                 continue
-            created = _created(ctx, row, biz)
+            created = _created(ctx, row)
             cash = (
                 _kes_to_cents(
                     _number(

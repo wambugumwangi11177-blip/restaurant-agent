@@ -1,6 +1,7 @@
 """Preloaded maps and insert-time date shift for history pack import."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
@@ -12,19 +13,34 @@ from eleven_import import _find_supplier
 from services.history_date_align import shift_date, shift_datetime
 from time_utils import utcnow
 
+_GRN_TOKEN = re.compile(r"GR-[A-Z0-9][A-Z0-9-]*", re.IGNORECASE)
+
+
+def extract_grn_token(text: str | None) -> str | None:
+    """Pull a GR-* id from Aviary delivery notes (e.g. ``GR-P-260901 · PO …``)."""
+    if not text:
+        return None
+    head = text.split("·")[0].strip()
+    for chunk in (head, text.strip()):
+        match = _GRN_TOKEN.search(chunk)
+        if match:
+            return match.group(0).upper()
+    return None
+
 
 def grn_lookup_keys(ref: str) -> list[str]:
     raw = (ref or "").strip()
-    if not raw:
-        return []
-    variants = {raw, raw.upper(), raw.lower()}
-    upper = raw.upper()
-    if upper.startswith("GR-"):
-        variants.add(upper)
-    elif upper.startswith("GR"):
-        variants.add(f"GR-{raw[2:].lstrip('-')}" if len(raw) > 2 else raw)
-    else:
-        variants.add(f"GR-{raw}")
+    variants: set[str] = set()
+    token = extract_grn_token(raw)
+    if token:
+        variants.add(token)
+        variants.add(token.lower())
+    if raw:
+        variants.add(raw)
+        variants.add(raw.upper())
+        variants.add(raw.lower())
+        if not token and not raw.upper().startswith("GR-"):
+            variants.add(f"GR-{raw}".upper())
     return list(variants)
 
 
@@ -88,11 +104,14 @@ class HistoryImportContext:
             .filter(models.DeliveryReceipt.restaurant_id == self.restaurant_id)
             .all()
         ):
-            for candidate in (receipt.grn_reference, receipt.notes):
-                if not candidate:
-                    continue
-                for key in grn_lookup_keys(candidate):
+            if receipt.grn_reference:
+                for key in grn_lookup_keys(receipt.grn_reference):
                     self.receipts_by_key.setdefault(key.lower(), receipt)
+            elif receipt.notes:
+                token = extract_grn_token(receipt.notes)
+                if token:
+                    for key in grn_lookup_keys(token):
+                        self.receipts_by_key.setdefault(key.lower(), receipt)
 
     def _preload_suppliers(self) -> None:
         for supplier in (
@@ -164,10 +183,12 @@ class HistoryImportContext:
         return None
 
     def register_receipt(self, receipt: models.DeliveryReceipt) -> None:
-        for candidate in (receipt.grn_reference, receipt.notes):
-            if not candidate:
-                continue
-            for key in grn_lookup_keys(candidate):
+        if receipt.grn_reference:
+            for key in grn_lookup_keys(receipt.grn_reference):
+                self.receipts_by_key[key.lower()] = receipt
+        token = extract_grn_token(receipt.notes or receipt.grn_reference or "")
+        if token:
+            for key in grn_lookup_keys(token):
                 self.receipts_by_key[key.lower()] = receipt
 
     def get_or_create_item(self, name: str, unit: str = "") -> models.InventoryItem:

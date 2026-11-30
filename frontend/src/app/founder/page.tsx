@@ -31,15 +31,35 @@ type RestaurantRow = {
 export default function FounderHomePage() {
   const [rows, setRows] = useState<RestaurantRow[]>([]);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
     api
       .get("/api/v1/founder/restaurants")
-      .then((r) => setRows(r.data.restaurants ?? []))
-      .catch(() => setError("Could not load restaurants."));
+      .then((r) => {
+        if (!cancelled) setRows(r.data.restaurants ?? []);
+      })
+      .catch((err: { response?: { status?: number } }) => {
+        if (!cancelled) {
+          const status = err.response?.status;
+          setError(status ? `Could not load restaurants (HTTP ${status}).` : "Could not load restaurants.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
+  if (loading) return <p className="text-sm text-zinc-400">Loading…</p>;
   if (error) return <p className="text-sm text-red-300">{error}</p>;
+  if (rows.length === 0) {
+    return <p className="text-sm text-zinc-400">No restaurants on the platform yet.</p>;
+  }
 
   return (
     <div className="space-y-4">

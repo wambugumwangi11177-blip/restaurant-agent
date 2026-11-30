@@ -245,3 +245,39 @@ def test_money_dishes_summary_sql_budget(client, db_session):
         lambda: client.get("/api/v1/eleven/money/dishes/summary", headers=headers),
     )
     assert len(statements) < 80, f"dishes/summary emitted {len(statements)} SQL"
+
+
+def test_founder_restaurants_list_sql_budget(client, db_session):
+    from tests.test_founder_access import _founder
+    from tests.test_storekeeper_foundation import _tenant
+
+    t1, _, _ = _tenant(db_session, "A", "o1@leviii.test")
+    t2 = models.Tenant(name="B")
+    db_session.add(t2)
+    db_session.flush()
+    db_session.add(models.Restaurant(name="Site B", tenant_id=t2.id))
+    _founder(db_session, t1, "founder-sql@leviii.test")
+    founder = db_session.query(models.User).filter_by(email="founder-sql@leviii.test").one()
+    headers = __import__("tests.factories", fromlist=["bearer_for"]).bearer_for(founder)
+    _, statements = _capture_sql(
+        db_session,
+        lambda: client.get("/api/v1/founder/restaurants", headers=headers),
+    )
+    assert len(statements) <= 30, f"founder restaurants list emitted {len(statements)} SQL"
+
+
+def test_founder_team_activity_sql_budget(client, db_session):
+    from tests.test_founder_access import _founder
+
+    owner, restaurant, _ = _seed_store_history(db_session, handover_count=30, lines_each=2)
+    founder = _founder(db_session, db_session.query(models.Tenant).filter_by(id=restaurant.tenant_id).one(), "founder-ta@leviii.test")
+    headers = __import__("tests.factories", fromlist=["bearer_for"]).bearer_for(founder)
+    _, statements = _capture_sql(
+        db_session,
+        lambda: client.get(
+            f"/api/v1/founder/restaurants/{restaurant.id}/team-activity",
+            headers=headers,
+            params={"limit": 40},
+        ),
+    )
+    assert len(statements) <= 45, f"founder team-activity emitted {len(statements)} SQL"

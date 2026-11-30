@@ -39,10 +39,17 @@ export default function FounderRestaurantPage() {
   const [busy, setBusy] = useState<number | null>(null);
 
   const load = useCallback(() => {
+    setError("");
     api
       .get(`/api/v1/founder/restaurants/${restaurantId}/team-activity`, { params: { limit: 40 } })
       .then((r) => setActivity(r.data))
-      .catch(() => setError("Could not load team activity."));
+      .catch((err: { response?: { status?: number; data?: { detail?: string } } }) => {
+        const detail = err.response?.data?.detail;
+        const status = err.response?.status;
+        if (status && detail) setError(`Error ${status}: ${detail}`);
+        else if (status) setError(`Could not load team activity (HTTP ${status}).`);
+        else setError("Could not load team activity.");
+      });
   }, [restaurantId]);
 
   useEffect(() => {
@@ -102,13 +109,17 @@ export default function FounderRestaurantPage() {
 
       <section className="owner-glass-panel rounded-2xl p-4">
         <h2 className="text-lg font-light">Recent activity</h2>
-        <ul className="mt-3 space-y-2 text-sm text-zinc-300">
-          {activity.events.map((e) => (
-            <li key={e.id} className={e.needs_attention ? "text-amber-200" : ""}>
-              <span className="text-zinc-500">{e.time}</span> {e.person_name}: {e.summary || e.label}
-            </li>
-          ))}
-        </ul>
+        {activity.events.length === 0 ? (
+          <p className="mt-2 text-sm text-zinc-400">No handovers, deliveries, closes, or expenses on record yet.</p>
+        ) : (
+          <ul className="mt-3 space-y-2 text-sm text-zinc-300">
+            {activity.events.map((e) => (
+              <li key={e.id} className={e.needs_attention ? "text-amber-200" : ""}>
+                <span className="text-zinc-500">{e.time}</span> {e.person_name}: {e.summary || e.label}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </div>
   );

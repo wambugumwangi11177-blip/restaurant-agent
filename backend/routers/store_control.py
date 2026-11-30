@@ -661,12 +661,13 @@ async def list_handovers(
 ):
     require_store_role(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
-    from services.owner_list_queries import query_handovers_page, warm_store_list_lookups
+    from services.owner_list_queries import count_rows, query_handovers_page, warm_store_list_lookups
 
     rows = query_handovers_page(db, restaurant.id, limit=limit, offset=offset)
     lookups = warm_store_list_lookups(db, handovers=rows)
     return {
         "handovers": [_handover_public(db, row, current_user, lookups=lookups) for row in rows],
+        "total": count_rows(db, models.KitchenHandover, restaurant.id),
         "limit": limit,
         "offset": offset,
     }
@@ -779,12 +780,13 @@ async def list_spoilage(
 ):
     require_store_role(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
-    from services.owner_list_queries import query_spoilage_page, warm_store_list_lookups
+    from services.owner_list_queries import count_rows, query_spoilage_page, warm_store_list_lookups
 
     rows = query_spoilage_page(db, restaurant.id, limit=limit, offset=offset)
     lookups = warm_store_list_lookups(db, spoilage=rows)
     return {
         "spoilage": [_spoilage_public(db, row, lookups=lookups) for row in rows],
+        "total": count_rows(db, models.SpoilageRecord, restaurant.id),
         "limit": limit,
         "offset": offset,
     }
@@ -918,12 +920,13 @@ async def list_closes(
 ):
     require_store_role(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
-    from services.owner_list_queries import query_closes_page, warm_store_list_lookups
+    from services.owner_list_queries import count_rows, query_closes_page, warm_store_list_lookups
 
     rows = query_closes_page(db, restaurant.id, limit=limit, offset=offset)
     lookups = warm_store_list_lookups(db, closes=rows)
     return {
         "closes": [_close_public(db, row, lookups=lookups) for row in rows],
+        "total": count_rows(db, models.DayClose, restaurant.id),
         "limit": limit,
         "offset": offset,
     }

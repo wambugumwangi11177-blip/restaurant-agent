@@ -24,12 +24,13 @@ async def owner_handover_timeline(
     _require_owner(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
     from routers.store_control import _handover_public
-    from services.owner_list_queries import query_handovers_page, warm_store_list_lookups
+    from services.owner_list_queries import count_rows, query_handovers_page, warm_store_list_lookups
 
     rows = query_handovers_page(db, restaurant.id, limit=limit, offset=offset)
     lookups = warm_store_list_lookups(db, handovers=rows)
     return {
         "handovers": [_handover_public(db, row, current_user, lookups=lookups) for row in rows],
+        "total": count_rows(db, models.KitchenHandover, restaurant.id),
         "limit": limit,
         "offset": offset,
     }

@@ -19,6 +19,7 @@ type Handover = {
 
 export default function HandoverTimelinePage() {
   const [rows, setRows] = useState<Handover[] | null>(null);
+  const [total, setTotal] = useState<number | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -26,6 +27,7 @@ export default function HandoverTimelinePage() {
       .get("/api/v1/eleven/outcomes/handovers", { timeout: 40_000 })
       .then((r) => {
         setRows(r.data.handovers ?? []);
+        setTotal(typeof r.data.total === "number" ? r.data.total : null);
         setError("");
       })
       .catch(() => {
@@ -39,6 +41,9 @@ export default function HandoverTimelinePage() {
       <p className="mb-3 text-xs text-zinc-400">Store to kitchen with photo — opening and closing each shift.</p>
       {error && <p className="mb-2 text-sm text-red-300">{error}</p>}
       {rows === null && !error && <p className="text-sm text-zinc-400">Loading…</p>}
+      {rows && total != null && total > rows.length && (
+        <p className="mb-2 text-xs text-zinc-400">Showing {rows.length} of {total}.</p>
+      )}
       <ul className="space-y-3">
         {(rows ?? []).map((h) => (
           <li key={h.id} className="owner-glass-panel rounded-2xl p-4 text-sm">

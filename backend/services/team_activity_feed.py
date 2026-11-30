@@ -118,7 +118,10 @@ def _operational_activity_events(
     handovers = (
         db.query(models.KitchenHandover)
         .options(joinedload(models.KitchenHandover.lines))
-        .filter(models.KitchenHandover.restaurant_id == restaurant_id)
+        .filter(
+            models.KitchenHandover.restaurant_id == restaurant_id,
+            models.KitchenHandover.record_source == "import",
+        )
         .order_by(models.KitchenHandover.id.desc())
         .limit(per_kind)
         .all()
@@ -144,7 +147,10 @@ def _operational_activity_events(
     deliveries = (
         db.query(models.DeliveryReceipt)
         .options(joinedload(models.DeliveryReceipt.supplier))
-        .filter(models.DeliveryReceipt.restaurant_id == restaurant_id)
+        .filter(
+            models.DeliveryReceipt.restaurant_id == restaurant_id,
+            models.DeliveryReceipt.record_source == "import",
+        )
         .order_by(models.DeliveryReceipt.id.desc())
         .limit(per_kind)
         .all()
@@ -175,7 +181,10 @@ def _operational_activity_events(
 
     for row in (
         db.query(models.DayClose)
-        .filter(models.DayClose.restaurant_id == restaurant_id)
+        .filter(
+            models.DayClose.restaurant_id == restaurant_id,
+            models.DayClose.record_source == "import",
+        )
         .order_by(models.DayClose.id.desc())
         .limit(per_kind)
         .all()
@@ -192,7 +201,10 @@ def _operational_activity_events(
 
     for row in (
         db.query(models.SpoilageRecord)
-        .filter(models.SpoilageRecord.restaurant_id == restaurant_id)
+        .filter(
+            models.SpoilageRecord.restaurant_id == restaurant_id,
+            models.SpoilageRecord.record_source == "import",
+        )
         .order_by(models.SpoilageRecord.id.desc())
         .limit(per_kind)
         .all()
@@ -209,7 +221,10 @@ def _operational_activity_events(
 
     for row in (
         db.query(models.RestaurantExpense)
-        .filter(models.RestaurantExpense.restaurant_id == restaurant_id)
+        .filter(
+            models.RestaurantExpense.restaurant_id == restaurant_id,
+            models.RestaurantExpense.record_source == "import",
+        )
         .order_by(models.RestaurantExpense.id.desc())
         .limit(per_kind)
         .all()
@@ -227,7 +242,10 @@ def _operational_activity_events(
 
     for row in (
         db.query(models.DayCashClose)
-        .filter(models.DayCashClose.restaurant_id == restaurant_id)
+        .filter(
+            models.DayCashClose.restaurant_id == restaurant_id,
+            models.DayCashClose.record_source == "import",
+        )
         .order_by(models.DayCashClose.id.desc())
         .limit(per_kind)
         .all()
@@ -393,6 +411,8 @@ def build_team_activity(
         seen = {e["id"] for e in events}
         for item in op_events:
             if item["id"] in seen:
+                continue
+            if person is not None and item.get("person_id") != person:
                 continue
             events.append(item)
         events.sort(key=lambda item: item.get("at") or "", reverse=True)

@@ -1,6 +1,7 @@
 """Batched list loads for owner/store history screens (handovers, waste, closes)."""
 from __future__ import annotations
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 import models
@@ -14,6 +15,12 @@ def _clamp_paging(limit: int, offset: int) -> tuple[int, int]:
     safe_limit = max(1, min(int(limit), LIST_MAX_LIMIT))
     safe_offset = max(0, int(offset))
     return safe_limit, safe_offset
+
+
+def count_rows(db: Session, model, restaurant_id: int) -> int:
+    return int(
+        db.query(func.count(model.id)).filter(model.restaurant_id == restaurant_id).scalar() or 0
+    )
 
 
 def query_handovers_page(

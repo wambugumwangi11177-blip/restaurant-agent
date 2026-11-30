@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 
 import models
 from eleven_import import apply_import, parse_csv, parse_xlsx
-from services.demo_date_shift import shift_restaurant_dates_to_yesterday
+from services.demo_date_shift import shift_restaurant_dates_to_yesterday, tenant_allows_demo_shift
+from services.history_date_align import compute_history_day_shift
 from services.platform_history_import import (
     apply_history_pack,
     extract_history_csvs,
@@ -63,18 +64,33 @@ def run_platform_import_job(job_id: int) -> None:
             history = is_history_pack(job.filename, data)
             if history:
                 files = extract_history_csvs(data)
-                summary = apply_history_pack(db, job.restaurant_id, actor, files)
+                day_shift = None
+                if job.align_sales_to_yesterday:
+                    restaurant = (
+                        db.query(models.Restaurant).filter(models.Restaurant.id == job.restaurant_id).first()
+                    )
+                    tenant = None
+                    if restaurant:
+                        tenant = db.query(models.Tenant).filter(models.Tenant.id == restaurant.tenant_id).first()
+                    if tenant_allows_demo_shift(tenant):
+                        day_shift = compute_history_day_shift(db, job.restaurant_id, files)
+                    else:
+                        raise ValueError("Date shift is only for demo tenants.")
+                summary = apply_history_pack(
+                    db, job.restaurant_id, actor, files, day_shift=day_shift
+                )
                 job.import_kind = "history_pack"
             else:
                 parsed = _parse(job.filename, data, job.sheet)
                 summary = apply_import(db, job.restaurant_id, actor, parsed)
                 job.import_kind = "template"
-            if job.align_sales_to_yesterday:
-                shift_restaurant_dates_to_yesterday(db, job.restaurant_id)
+                if job.align_sales_to_yesterday:
+                    shift_restaurant_dates_to_yesterday(db, job.restaurant_id)
             failed_rows: list[dict] = []
-            inserted = sum(part.get("inserted", 0) for part in summary.values())
-            skipped = sum(part.get("skipped", 0) for part in summary.values())
-            for sheet_name, part in summary.items():
+            sheets = {k: v for k, v in summary.items() if isinstance(v, dict)}
+            inserted = sum(part.get("inserted", 0) for part in sheets.values())
+            skipped = sum(part.get("skipped", 0) for part in sheets.values())
+            for sheet_name, part in sheets.items():
                 for fail in part.get("failed") or []:
                     failed_rows.append({"sheet": sheet_name, **fail})
             db.add(

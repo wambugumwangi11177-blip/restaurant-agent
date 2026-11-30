@@ -9,14 +9,14 @@ import csv
 import io
 import zipfile
 from collections import defaultdict
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
 import models
-from eleven_import import _find_item, _find_supplier, _key_taken, _mark
 from operations_workbook import _as_date, _kes_to_cents, _nairobi_to_utc, _number, _text
+from services.history_import_context import HistoryImportContext
 
 NAIROBI = ZoneInfo("Africa/Nairobi")
 
@@ -146,78 +146,42 @@ def preview_history_pack(data: bytes) -> dict:
     return {"kind": "history_pack", "files": counts, "total_rows": sum(counts.values())}
 
 
-def _ensure_item(db: Session, restaurant_id: int, name: str, unit: str = "") -> models.InventoryItem:
-    item = _find_item(db, restaurant_id, name)
-    if item:
-        return item
-    item = models.InventoryItem(
-        restaurant_id=restaurant_id,
-        item_name=name.strip(),
-        quantity=0.0,
-        unit=unit or "each",
-        low_stock_threshold=0,
-    )
-    db.add(item)
-    db.flush()
-    return item
+def _biz(ctx: HistoryImportContext, row: dict[str, str]) -> date | None:
+    raw = _service_date(row)
+    return ctx.shifted(raw) if raw else None
 
 
-def _staff_user_by_name(db: Session, restaurant: models.Restaurant, name: str) -> models.User | None:
-    clean = name.strip()
-    if not clean:
+def _created(ctx: HistoryImportContext, row: dict[str, str]) -> datetime:
+    """One shift pass: build timestamp from raw CSV dates, then apply align delta."""
+    raw_biz = _service_date(row)
+    return ctx.shifted_dt(_event_timestamp(row, raw_biz))
+
+
+def _shifted_calendar(
+    ctx: HistoryImportContext, row: dict[str, str], *field_names: str
+) -> date | None:
+    raw = _as_date(_field(row, *field_names))
+    return ctx.shifted(raw) if raw else None
+
+
+def _shifted_instant(
+    ctx: HistoryImportContext, row: dict[str, str], *field_names: str, default_time: time = time(12, 0)
+) -> datetime | None:
+    raw = _as_date(_field(row, *field_names))
+    if raw is None:
         return None
-    members = (
-        db.query(models.StaffMember)
-        .join(models.User, models.User.id == models.StaffMember.user_id)
-        .filter(
-            models.StaffMember.restaurant_id == restaurant.id,
-            models.User.tenant_id == restaurant.tenant_id,
-            models.User.is_active.is_(True),
-        )
-        .all()
-    )
-    match = next((m for m in members if (m.name or "").strip().lower() == clean.lower()), None)
-    if match:
-        return db.query(models.User).filter(models.User.id == match.user_id).first()
-    if "@" in clean:
-        return (
-            db.query(models.User)
-            .filter(
-                models.User.tenant_id == restaurant.tenant_id,
-                models.User.email == clean.lower(),
-                models.User.is_active.is_(True),
-            )
-            .first()
-        )
-    return None
+    return ctx.shifted_dt(_nairobi_to_utc(raw, default_time))
 
 
-def _chef_by_name(db: Session, restaurant_id: int, name: str) -> models.StoreChef | None:
-    clean = name.strip()
-    if not clean:
-        return None
-    rows = db.query(models.StoreChef).filter(models.StoreChef.restaurant_id == restaurant_id).all()
-    return next((row for row in rows if row.name.strip().lower() == clean.lower()), None)
-
-
-def _find_receipt_by_grn(db: Session, restaurant_id: int, grn_ref: str) -> models.DeliveryReceipt | None:
-    if not grn_ref:
-        return None
-    needle = grn_ref.strip().lower()
-    rows = (
-        db.query(models.DeliveryReceipt)
-        .filter(models.DeliveryReceipt.restaurant_id == restaurant_id)
-        .all()
-    )
-    for row in rows:
-        if (row.grn_reference or "").lower() == needle:
-            return row
-        if needle in (row.notes or "").lower():
-            return row
-    return None
-
-
-def apply_history_pack(db: Session, restaurant_id: int, user: models.User, files: dict[str, bytes]) -> dict:
+def apply_history_pack(
+    db: Session,
+    restaurant_id: int,
+    user: models.User,
+    files: dict[str, bytes],
+    *,
+    day_shift: timedelta | None = None,
+) -> dict:
+    ctx = HistoryImportContext.build(db, restaurant_id, user, day_shift=day_shift)
     summary = _blank_summary()
     ordered = [name for name in IMPORT_FILE_ORDER if name in files]
     ordered.extend(name for name in sorted(files.keys()) if name not in ordered)
@@ -232,87 +196,90 @@ def apply_history_pack(db: Session, restaurant_id: int, user: models.User, files
             part["failed"].append({"row": 0, "error": str(exc)})
             continue
         if sheet == "expenses":
-            _import_expenses(db, restaurant_id, user, rows, part)
+            _import_expenses(ctx, rows, part)
         elif sheet == "ingredient_handovers":
-            _import_handovers(db, restaurant_id, user, rows, part)
+            _import_handovers(ctx, rows, part)
         elif sheet == "production_batches":
-            _import_production(db, restaurant_id, user, rows, part)
+            _import_production(ctx, rows, part)
         elif sheet == "supplier_invoices":
-            _import_invoices(db, restaurant_id, rows, part)
+            _import_invoices(ctx, rows, part)
         elif sheet == "opening_receipts":
-            _import_opening_receipts(db, restaurant_id, user, rows, part)
+            _import_opening_receipts(ctx, rows, part)
         elif sheet == "daily_store":
-            _import_daily_store(db, restaurant_id, user, rows, part)
+            _import_daily_store(ctx, rows, part)
         elif sheet == "day_totals":
-            _import_day_totals(db, restaurant_id, user, rows, part)
+            _import_day_totals(ctx, rows, part)
+        ctx.flush_new_items()
+        ctx.flush_pending_keys()
     db.flush()
+    if day_shift and day_shift.days:
+        summary["_meta"] = {"date_shift_days": day_shift.days}
     return summary
 
 
-def _import_expenses(
-    db: Session, restaurant_id: int, user: models.User, rows: list[dict[str, str]], part: dict
-) -> None:
+def _import_expenses(ctx: HistoryImportContext, rows: list[dict[str, str]], part: dict) -> None:
+    pending: list[models.RestaurantExpense] = []
     for offset, row in enumerate(rows, start=2):
         try:
-            biz = _service_date(row)
+            biz = _biz(ctx, row)
             if not biz:
                 raise ValueError("service_date required")
             key = _natural_key(
                 row,
                 [biz.isoformat(), _field(row, "expense_id", "expense_name"), _field(row, "expense_kes")],
             )
-            if _key_taken(db, restaurant_id, "history_expenses", key):
+            if ctx.key_taken("history_expenses", key):
                 part["skipped"] += 1
                 continue
             kes = _number(_field(row, "expense_kes", "expense kes", "amount_kes", "expense amount kes")) or 0.0
             fraction = _number(_field(row, "quantity", "month_fraction", "qty")) or 1.0
             amount = _kes_to_cents(kes * fraction)
-            created = _event_timestamp(row, biz)
-            db.add(
+            created = _created(ctx, row)
+            pending.append(
                 models.RestaurantExpense(
-                    restaurant_id=restaurant_id,
+                    restaurant_id=ctx.restaurant_id,
                     business_date=biz,
                     label=_field(row, "expense_id", "code", "expense_name", "label", "description")
                     or "Expense",
                     amount_cents=amount or 0,
                     category=_field(row, "category", "cost_group", "type"),
                     record_source="import",
-                    user_id=user.id,
+                    user_id=ctx.user.id,
                     created_at=created,
                 )
             )
-            _mark(db, restaurant_id, "history_expenses", key)
+            ctx.mark("history_expenses", key)
             part["inserted"] += 1
         except Exception as exc:
             part["failed"].append({"row": offset, "error": str(exc)})
+    if pending:
+        ctx.db.add_all(pending)
 
 
-def _import_handovers(
-    db: Session, restaurant_id: int, user: models.User, rows: list[dict[str, str]], part: dict
-) -> None:
-    restaurant = db.query(models.Restaurant).filter(models.Restaurant.id == restaurant_id).first()
-    if restaurant is None:
+def _import_handovers(ctx: HistoryImportContext, rows: list[dict[str, str]], part: dict) -> None:
+    if ctx.restaurant is None:
         raise ValueError("Restaurant not found")
     grouped: dict[str, list[tuple[int, dict[str, str]]]] = defaultdict(list)
     for offset, row in enumerate(rows, start=2):
         hid = _field(row, "batch_id", "handover_id", "issue_note", "id") or f"row-{offset}"
         grouped[hid].append((offset, row))
 
+    line_buffer: list[models.KitchenHandoverLine] = []
     for hid, lines in grouped.items():
         key = hid.lower()
-        if _key_taken(db, restaurant_id, "history_handovers", key):
+        if ctx.key_taken("history_handovers", key):
             part["skipped"] += 1
             continue
         first = lines[0][1]
-        biz = _service_date(first)
-        created = _event_timestamp(first, biz)
+        biz = _biz(ctx, first)
+        created = _created(ctx, first)
         issued = _field(first, "issued_by", "received by", "issued_by_name")
         accepted = _field(first, "accepted_by", "accepted_by_name", "chef_name")
-        issuer = _staff_user_by_name(db, restaurant, issued) if issued else None
-        chef = _chef_by_name(db, restaurant_id, accepted) if accepted else None
+        issuer = ctx.staff_by_name(issued) if issued else None
+        chef = ctx.chef_by_name(accepted) if accepted else None
         handover = models.KitchenHandover(
-            restaurant_id=restaurant_id,
-            created_by_user_id=issuer.id if issuer else user.id,
+            restaurant_id=ctx.restaurant_id,
+            created_by_user_id=issuer.id if issuer else ctx.user.id,
             chef_id=chef.id if chef else None,
             photo_storage_key=None,
             photo_content_type=None,
@@ -321,8 +288,8 @@ def _import_handovers(
             import_issued_by=issued if issued and not issuer else None,
             import_accepted_by=accepted if accepted and not chef else None,
         )
-        db.add(handover)
-        db.flush()
+        ctx.db.add(handover)
+        ctx.db.flush()
         for _offset, row in lines:
             item_name = _field(row, "ingredient", "ingredient_id", "item_name", "ingredient_name")
             qty = _number(
@@ -330,27 +297,30 @@ def _import_handovers(
             )
             if not item_name or qty is None:
                 continue
-            item = _ensure_item(db, restaurant_id, item_name, _field(row, "unit"))
-            db.add(
+            item = ctx.get_or_create_item(item_name, _field(row, "unit"))
+            ctx.flush_new_items()
+            line_buffer.append(
                 models.KitchenHandoverLine(
                     handover_id=handover.id,
                     inventory_item_id=item.id,
                     item_name=item_name,
                     quantity=qty,
                     unit=_field(row, "unit") or (item.unit if item else ""),
-                    from_zone=_field(row, "from_zone", "zone") or "Main store",
+                    from_zone=_field(row, "from_zone", "zone", "station") or "Main store",
                 )
             )
-        _mark(db, restaurant_id, "history_handovers", key)
+        ctx.mark("history_handovers", key)
         part["inserted"] += 1
+    if line_buffer:
+        ctx.flush_new_items()
+        ctx.db.add_all(line_buffer)
 
 
-def _import_production(
-    db: Session, restaurant_id: int, user: models.User, rows: list[dict[str, str]], part: dict
-) -> None:
+def _import_production(ctx: HistoryImportContext, rows: list[dict[str, str]], part: dict) -> None:
+    pending: list[models.KitchenProductionBatch] = []
     for offset, row in enumerate(rows, start=2):
         try:
-            biz = _service_date(row)
+            biz = _biz(ctx, row)
             if not biz:
                 raise ValueError("service_date required")
             key = _natural_key(
@@ -361,146 +331,160 @@ def _import_production(
                     _field(row, "dish_name", "dish", "menu offering"),
                 ],
             )
-            if _key_taken(db, restaurant_id, "history_production", key):
+            if ctx.key_taken("history_production", key):
                 part["skipped"] += 1
                 continue
             portions = _number(_field(row, "units_prepared", "portions", "quantity", "qty")) or 0.0
-            created = _event_timestamp(row, biz)
-            db.add(
+            created = _created(ctx, row)
+            pending.append(
                 models.KitchenProductionBatch(
-                    restaurant_id=restaurant_id,
+                    restaurant_id=ctx.restaurant_id,
                     business_date=biz,
                     batch_name=_field(row, "batch_id", "batch_name", "batch"),
                     dish_name=_field(row, "offering", "dish_name", "dish", "menu offering"),
                     portions=portions,
                     notes=_field(row, "issued_note", "notes", "first_till_line"),
                     record_source="import",
-                    created_by_user_id=user.id,
+                    created_by_user_id=ctx.user.id,
                     created_at=created,
                 )
             )
-            _mark(db, restaurant_id, "history_production", key)
+            ctx.mark("history_production", key)
             part["inserted"] += 1
         except Exception as exc:
             part["failed"].append({"row": offset, "error": str(exc)})
+    if pending:
+        ctx.db.add_all(pending)
 
 
-def _import_invoices(db: Session, restaurant_id: int, rows: list[dict[str, str]], part: dict) -> None:
+def _import_invoices(ctx: HistoryImportContext, rows: list[dict[str, str]], part: dict) -> None:
     for offset, row in enumerate(rows, start=2):
         try:
             grn = _field(row, "grn_reference", "grn_id", "grn")
             inv = _field(row, "invoice_id", "supplier_invoice_id", "invoice_reference", "invoice")
             key = _natural_key(row, [grn, inv])
-            if _key_taken(db, restaurant_id, "history_invoices", key):
+            if ctx.key_taken("history_invoices", key):
                 part["skipped"] += 1
                 continue
-            receipt = _find_receipt_by_grn(db, restaurant_id, grn)
+            receipt = ctx.find_receipt(grn)
             if receipt is None:
                 raise ValueError(f"No GRN matching {grn!r}")
             if inv:
                 receipt.invoice_reference = inv
-            inv_date = _as_date(_field(row, "invoice_date", "invoice_date", "issued_date"))
-            if inv_date and not receipt.received_at:
-                receipt.received_at = _nairobi_to_utc(inv_date, time(9, 0))
-            due = _as_date(_field(row, "due_date", "invoice_due", "due_on", "credit days"))
+            inv_instant = _shifted_instant(
+                ctx, row, "invoice_date", "invoice_date", "issued_date", default_time=time(9, 0)
+            )
+            if inv_instant and not receipt.received_at:
+                receipt.received_at = inv_instant
+            due = _shifted_calendar(ctx, row, "due_date", "invoice_due", "due_on", "credit days")
             if due:
                 receipt.invoice_due_on = due
-            paid_raw = _field(row, "payment_date", "paid_date", "paid_at", "invoice_paid")
-            if paid_raw:
-                paid_day = _as_date(paid_raw)
-                if paid_day:
-                    receipt.invoice_paid_at = _nairobi_to_utc(paid_day, time(17, 0))
-            _mark(db, restaurant_id, "history_invoices", key)
+            paid_instant = _shifted_instant(
+                ctx, row, "payment_date", "paid_date", "paid_at", "invoice_paid", default_time=time(17, 0)
+            )
+            if paid_instant:
+                receipt.invoice_paid_at = paid_instant
+            ctx.mark("history_invoices", key)
             part["inserted"] += 1
         except Exception as exc:
             part["failed"].append({"row": offset, "error": str(exc)})
 
 
-def _import_opening_receipts(
-    db: Session, restaurant_id: int, user: models.User, rows: list[dict[str, str]], part: dict
-) -> None:
+def _import_opening_receipts(ctx: HistoryImportContext, rows: list[dict[str, str]], part: dict) -> None:
     grouped: dict[str, list[tuple[int, dict[str, str]]]] = defaultdict(list)
     for offset, row in enumerate(rows, start=2):
         grn = _field(row, "grn_id", "grn_reference", "grn") or f"row-{offset}"
         grouped[grn].append((offset, row))
 
+    line_buffer: list[models.DeliveryReceiptLine] = []
     for grn_id, lines in grouped.items():
         key = grn_id.lower()
-        if _key_taken(db, restaurant_id, "history_opening_receipts", key):
+        if ctx.key_taken("history_opening_receipts", key):
+            part["skipped"] += 1
+            continue
+        if ctx.find_receipt(grn_id):
+            ctx.mark("history_opening_receipts", key)
             part["skipped"] += 1
             continue
         first = lines[0][1]
-        biz = _service_date(first) or _as_date(_field(first, "received_date"))
-        received_at = _event_timestamp(first, biz)
-        supplier = _find_supplier(db, restaurant_id, _field(first, "supplier", "supplier_name"))
+        raw_biz = _service_date(first) or _as_date(_field(first, "received_date"))
+        biz = ctx.shifted(raw_biz)
+        received_at = _created(ctx, first)
+        supplier = ctx.supplier_by_name(_field(first, "supplier", "supplier_name"))
         receipt = models.DeliveryReceipt(
-            restaurant_id=restaurant_id,
+            restaurant_id=ctx.restaurant_id,
             supplier_id=supplier.id if supplier else None,
-            received_by_user_id=user.id,
+            received_by_user_id=ctx.user.id,
             received_at=received_at,
             notes=grn_id,
             grn_reference=grn_id,
             status="keyed",
             record_source="import",
         )
-        db.add(receipt)
-        db.flush()
+        ctx.db.add(receipt)
+        ctx.db.flush()
+        ctx.register_receipt(receipt)
         for _offset, row in lines:
             item_name = _field(row, "ingredient", "ingredient_id", "item_name", "ingredient_name")
             qty = _number(_field(row, "accepted_qty", "accepted store qty", "delivered qty", "quantity", "qty"))
             if not item_name or qty is None:
                 continue
-            item = _find_item(db, restaurant_id, item_name)
-            db.add(
+            item = ctx.get_or_create_item(item_name, _field(row, "store_unit", "unit", "buy unit"))
+            ctx.flush_new_items()
+            line_buffer.append(
                 models.DeliveryReceiptLine(
                     receipt_id=receipt.id,
-                    inventory_item_id=item.id if item else None,
+                    inventory_item_id=item.id,
                     item_name=item_name,
                     quantity=qty,
                     unit=_field(row, "store_unit", "unit", "buy unit") or "",
-                    keyed_by_user_id=user.id,
+                    keyed_by_user_id=ctx.user.id,
                     keyed_at=received_at,
                 )
             )
-        _mark(db, restaurant_id, "history_opening_receipts", key)
+        ctx.mark("history_opening_receipts", key)
         part["inserted"] += 1
+    if line_buffer:
+        ctx.flush_new_items()
+        ctx.db.add_all(line_buffer)
 
 
-def _import_daily_store(
-    db: Session, restaurant_id: int, user: models.User, rows: list[dict[str, str]], part: dict
-) -> None:
+def _import_daily_store(ctx: HistoryImportContext, rows: list[dict[str, str]], part: dict) -> None:
     grouped: dict[str, list[tuple[int, dict[str, str]]]] = defaultdict(list)
     for offset, row in enumerate(rows, start=2):
-        biz = _business_date(row)
+        biz = _biz(ctx, row)
         if not biz:
             continue
         grouped[biz.isoformat()].append((offset, row))
 
+    close_lines: list[models.DayCloseLine] = []
+    spoil_rows: list[models.SpoilageRecord] = []
     for day_key, lines in grouped.items():
         key = f"daily-store:{day_key}"
-        if _key_taken(db, restaurant_id, "history_daily_store", key):
+        if ctx.key_taken("history_daily_store", key):
             part["skipped"] += 1
             continue
         first = lines[0][1]
-        biz = _service_date(first)
-        created = _event_timestamp(first, biz)
+        biz = _biz(ctx, first)
+        created = _created(ctx, first)
         close = models.DayClose(
-            restaurant_id=restaurant_id,
-            user_id=user.id,
+            restaurant_id=ctx.restaurant_id,
+            user_id=ctx.user.id,
             chef_id=None,
             status="reported",
             created_at=created,
             record_source="import",
         )
-        db.add(close)
-        db.flush()
+        ctx.db.add(close)
+        ctx.db.flush()
         for _offset, row in lines:
             item_name = _field(row, "ingredient", "ingredient_id", "item_name")
             qty = _number(_field(row, "closing_qty", "quantity", "counted_qty", "qty"))
             if not item_name or qty is None:
                 continue
-            item = _ensure_item(db, restaurant_id, item_name, _field(row, "unit"))
-            db.add(
+            item = ctx.get_or_create_item(item_name, _field(row, "unit"))
+            ctx.flush_new_items()
+            close_lines.append(
                 models.DayCloseLine(
                     close_id=close.id,
                     inventory_item_id=item.id,
@@ -514,14 +498,14 @@ def _import_daily_store(
             spoil_kes = _number(_field(row, "spoilage_kes", "store_spoilage_kes"))
             if spoiled is not None and spoiled > 0:
                 spoil_key = f"{key}:{item_name.lower()}:{spoiled}"
-                if not _key_taken(db, restaurant_id, "history_spoilage", spoil_key):
+                if not ctx.key_taken("history_spoilage", spoil_key):
                     note = "Imported history"
                     if spoil_kes is not None:
                         note = f"Imported history — KES {spoil_kes:g}"
-                    db.add(
+                    spoil_rows.append(
                         models.SpoilageRecord(
-                            restaurant_id=restaurant_id,
-                            user_id=user.id,
+                            restaurant_id=ctx.restaurant_id,
+                            user_id=ctx.user.id,
                             chef_id=None,
                             inventory_item_id=item.id,
                             item_name=item_name,
@@ -536,24 +520,30 @@ def _import_daily_store(
                             created_at=created,
                         )
                     )
-                    _mark(db, restaurant_id, "history_spoilage", spoil_key)
-        _mark(db, restaurant_id, "history_daily_store", key)
+                    ctx.mark("history_spoilage", spoil_key)
+        ctx.mark("history_daily_store", key)
         part["inserted"] += 1
+    ctx.flush_new_items()
+    if close_lines:
+        ctx.db.add_all(close_lines)
+    if spoil_rows:
+        ctx.db.add_all(spoil_rows)
 
 
-def _import_day_totals(
-    db: Session, restaurant_id: int, user: models.User, rows: list[dict[str, str]], part: dict
-) -> None:
+def _import_day_totals(ctx: HistoryImportContext, rows: list[dict[str, str]], part: dict) -> None:
+    cash_rows: list[models.DayCashClose] = []
+    spoil_rows: list[models.SpoilageRecord] = []
+    existing_dates: set[date] = set()
     for offset, row in enumerate(rows, start=2):
         try:
-            biz = _service_date(row)
+            biz = _biz(ctx, row)
             if not biz:
                 raise ValueError("service_date required")
             key = _natural_key(row, [biz.isoformat(), "day_totals"])
-            if _key_taken(db, restaurant_id, "history_day_totals", key):
+            if ctx.key_taken("history_day_totals", key):
                 part["skipped"] += 1
                 continue
-            created = _event_timestamp(row, biz)
+            created = _created(ctx, row)
             cash = (
                 _kes_to_cents(
                     _number(
@@ -584,21 +574,13 @@ def _import_day_totals(
                 )
                 or 0
             )
-            existing = (
-                db.query(models.DayCashClose)
-                .filter(
-                    models.DayCashClose.restaurant_id == restaurant_id,
-                    models.DayCashClose.business_date == biz,
-                    models.DayCashClose.record_source == "import",
-                )
-                .first()
-            )
-            if existing is None:
-                db.add(
+            if biz not in existing_dates:
+                existing_dates.add(biz)
+                cash_rows.append(
                     models.DayCashClose(
-                        restaurant_id=restaurant_id,
+                        restaurant_id=ctx.restaurant_id,
                         business_date=biz,
-                        user_id=user.id,
+                        user_id=ctx.user.id,
                         cash_counted_cents=cash,
                         mpesa_counted_cents=mpesa,
                         created_at=created,
@@ -612,16 +594,17 @@ def _import_day_totals(
             spoil_kes = _number(_field(row, "store_spoilage_kes", "store spoilage kes", "spoilage_kes"))
             if (spoil_item or spoil_kes) and spoil_qty is not None and spoil_qty > 0:
                 label = spoil_item or "Store spoilage"
-                item = _ensure_item(db, restaurant_id, label, _field(row, "spoiled_unit", "unit"))
+                item = ctx.get_or_create_item(label, _field(row, "spoiled_unit", "unit"))
+                ctx.flush_new_items()
                 spoil_key = f"{key}:spoil"
-                if not _key_taken(db, restaurant_id, "history_spoilage", spoil_key):
+                if not ctx.key_taken("history_spoilage", spoil_key):
                     note = "Imported history"
                     if spoil_kes is not None:
                         note = f"Imported history — KES {spoil_kes:g}"
-                    db.add(
+                    spoil_rows.append(
                         models.SpoilageRecord(
-                            restaurant_id=restaurant_id,
-                            user_id=user.id,
+                            restaurant_id=ctx.restaurant_id,
+                            user_id=ctx.user.id,
                             chef_id=None,
                             inventory_item_id=item.id,
                             item_name=label,
@@ -636,8 +619,13 @@ def _import_day_totals(
                             created_at=created,
                         )
                     )
-                    _mark(db, restaurant_id, "history_spoilage", spoil_key)
-            _mark(db, restaurant_id, "history_day_totals", key)
+                    ctx.mark("history_spoilage", spoil_key)
+            ctx.mark("history_day_totals", key)
             part["inserted"] += 1
         except Exception as exc:
             part["failed"].append({"row": offset, "error": str(exc)})
+    ctx.flush_new_items()
+    if cash_rows:
+        ctx.db.add_all(cash_rows)
+    if spoil_rows:
+        ctx.db.add_all(spoil_rows)

@@ -1264,25 +1264,11 @@ async def list_approvals(
     events.extend(duty_cards_for_viewer(db, restaurant, current_user))
     events.sort(key=lambda item: item.get("created_at") or "", reverse=True)
     pending = [item for item in events if item.get("status") == "needs_approval"]
-    from services.approval_workflow import (
-        enrich_approval_item,
-        ensure_reminder_row,
-        notify_requester_outcome,
-        _actor_role_for_item,
-    )
+    from services.approval_workflow import enrich_approval_item
+    # Reminders are dispatched by the scheduler, not this read. Creating and
+    # sending one row per pending item held the only gunicorn worker long
+    # enough for every other owner call to hit the client timeout.
     for item in pending:
-        requester = item.get("requester_user_id") or item.get("user_id")
-        kind_key = str(item.get("kind") or "")
-        if not kind_key.startswith("day_close") and kind_key not in ("register_open", "register_close"):
-            # Day close + register use their own reminder cadence; no second set here.
-            ensure_reminder_row(
-                db,
-                restaurant.id,
-                item.get("kind") or "waste",
-                int(item["id"]),
-                requester,
-                actor_role=_actor_role_for_item(item),
-            )
         item.update(enrich_approval_item(item, current_user))
     from bill_schedule import business_today, reminder_bucket
 

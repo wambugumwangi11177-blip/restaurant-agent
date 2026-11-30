@@ -95,7 +95,9 @@ def money_waterfall(db: Session = Depends(get_db), current_user=Depends(auth.get
 
 def owner_pnl_sync(db, current_user):
     restaurant = get_or_create_restaurant(db, current_user)
-    since = utcnow() - timedelta(days=30)
+    from services.owner_sales_window import owner_sales_window
+
+    since, until = owner_sales_window(db, restaurant.id, 30)
     revenue_cents = int(
         db.query(func.coalesce(func.sum(models.Order.total), 0))
         .filter(
@@ -103,15 +105,16 @@ def owner_pnl_sync(db, current_user):
             models.Order.is_paid.is_(True),
             models.Order.status != models.OrderStatus.CANCELLED,
             models.Order.created_at >= since,
+            models.Order.created_at <= until,
         )
         .scalar()
         or 0
     )
     cost_map = dish_cost_map(db, restaurant.id)
-    food_cost_cents = food_cost_cents_for_window(db, restaurant.id, cost_map, since=since)
+    food_cost_cents = food_cost_cents_for_window(db, restaurant.id, cost_map, since=since, until=until)
     from services.owner_operating_costs import operating_costs_cents_for_period
 
-    bills_cents = operating_costs_cents_for_period(db, restaurant.id, since, utcnow())
+    bills_cents = operating_costs_cents_for_period(db, restaurant.id, since, until)
     labor_cents = int(
         db.query(func.coalesce(func.sum(models.LaborShift.labor_cost), 0))
         .filter(models.LaborShift.restaurant_id == restaurant.id, models.LaborShift.shift_date >= since.date())
@@ -281,10 +284,13 @@ def food_cost_series(db: Session = Depends(get_db), current_user=Depends(auth.ge
     prefs = read_prefs(restaurant)
     target = float(prefs.get("food_cost_target_pct") or 32)
     cost_map = dish_cost_map(db, restaurant.id)
+    from ai.analysis_clock import analysis_anchor
+
+    anchor = analysis_anchor(db, restaurant.id)
     points = []
     for w in range(8):
-        since = utcnow() - timedelta(days=(w + 1) * 7)
-        until = utcnow() - timedelta(days=w * 7)
+        until = anchor - timedelta(days=w * 7)
+        since = until - timedelta(days=7)
         rev = int(
             db.query(func.coalesce(func.sum(models.Order.total), 0))
             .filter(
@@ -353,6 +359,18 @@ def money_bills(db: Session = Depends(get_db), current_user=Depends(auth.get_cur
     from collections import defaultdict
 
     orders = _orders(db, restaurant.id, 30)
+    expense_rows = (
+        db.query(models.RestaurantExpense.business_date, func.coalesce(func.sum(models.RestaurantExpense.amount_cents), 0))
+        .filter(models.RestaurantExpense.restaurant_id == restaurant.id)
+        .group_by(models.RestaurantExpense.business_date)
+        .all()
+    )
+    expense_count = (
+        db.query(func.count(models.RestaurantExpense.id))
+        .filter(models.RestaurantExpense.restaurant_id == restaurant.id)
+        .scalar()
+        or 0
+    )
     sales_by_day: dict[str, int] = defaultdict(int)
     for o in orders:
         if not o.created_at:
@@ -376,6 +394,15 @@ def money_bills(db: Session = Depends(get_db), current_user=Depends(auth.get_cur
         if amt >= largest_on_day.get(key, 0):
             largest_on_day[key] = amt
             bill_labels[key] = (r.label or r.kind or "Bill").replace("[DEMO] ", "")
+    for business_date, cents in expense_rows:
+        if not business_date:
+            continue
+        key = business_date.isoformat()
+        amt = int(cents or 0)
+        bill_by_day[key] += amt
+        if amt >= largest_on_day.get(key, 0):
+            largest_on_day[key] = amt
+            bill_labels[key] = bill_labels.get(key) or "Imported bills"
 
     days = sorted(set(sales_by_day.keys()) | set(bill_by_day.keys()))[-30:]
     if not days:
@@ -396,9 +423,10 @@ def money_bills(db: Session = Depends(get_db), current_user=Depends(auth.get_cur
             lowest_day = day
             if bills > 0:
                 lowest_bill = bill_labels.get(day)
-    has = bool(rows)
+    has = bool(rows) or expense_count > 0
     return {
         "has_sales": has,
+        "expense_count": int(expense_count),
         "paid": paid,
         "due": due,
         "unknown": unknown,
@@ -406,7 +434,7 @@ def money_bills(db: Session = Depends(get_db), current_user=Depends(auth.get_cur
         "lowest_after_bills_kes": lowest_kes,
         "lowest_day": lowest_day,
         "lowest_bill_label": lowest_bill,
-        "empty": "Starts when bills are added in Settings.",
+        "empty": "Starts when bills are added in Settings." if not has else None,
     }
 
 
@@ -415,12 +443,16 @@ def money_goals(db: Session = Depends(get_db), current_user=Depends(auth.get_cur
     _require_owner(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
     prefs = read_prefs(restaurant)
-    since = utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    from ai.analysis_clock import analysis_anchor
+
+    anchor = analysis_anchor(db, restaurant.id)
+    since = anchor.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     sales = (
         db.query(func.coalesce(func.sum(models.Order.total), 0))
         .filter(
             models.Order.restaurant_id == restaurant.id,
             models.Order.created_at >= since,
+            models.Order.created_at <= anchor,
             models.Order.is_paid.is_(True),
             models.Order.status != models.OrderStatus.CANCELLED,
         )
@@ -713,3 +745,52 @@ def supplier_prices(db: Session = Depends(get_db), current_user=Depends(auth.get
             }
         )
     return {"has_sales": bool(lines), "lines": lines, "empty": "Starts when invoice prices are confirmed."}
+
+
+@router.get("/pnl/periods")
+def pnl_periods(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
+    """Calendar months that have paid sales, newest first — so Oct/Nov imports are selectable."""
+    _require_owner(current_user)
+    restaurant = get_or_create_restaurant(db, current_user)
+    year = extract("year", models.Order.created_at)
+    month = extract("month", models.Order.created_at)
+    rows = (
+        db.query(year, month, func.coalesce(func.sum(models.Order.total), 0))
+        .filter(
+            models.Order.restaurant_id == restaurant.id,
+            models.Order.is_paid.is_(True),
+            models.Order.status != models.OrderStatus.CANCELLED,
+        )
+        .group_by(year, month)
+        .all()
+    )
+    periods = []
+    for y, m, total in rows:
+        if not y or not m:
+            continue
+        periods.append({"period": f"{int(y):04d}-{int(m):02d}", "sales_kes": int(total or 0) / 100})
+    periods.sort(key=lambda row: row["period"], reverse=True)
+    return {"periods": periods}
+
+
+@router.get("/board")
+def money_board(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
+    """One payload for the Money screen so the page is a single round trip."""
+    _require_owner(current_user)
+    from routers.eleven_money import money_sales_series, money_today_strip
+
+    return {
+        "today": money_today_strip(db, current_user),
+        "series": money_sales_series(30, db, current_user),
+        "forecast": money_forecast(db, current_user),
+        "waterfall": money_waterfall(db, current_user),
+        "where": where_money(db, current_user),
+        "food": food_cost_series(db, current_user),
+        "payments": payments_split(db, current_user),
+        "goals": money_goals(db, current_user),
+        "heatmap": sales_heatmap(db, current_user),
+        "three_month": three_month(db, current_user),
+        "bills": money_bills(db, current_user),
+        "suppliers": supplier_prices(db, current_user),
+        "dishes": dishes_summary(db, current_user),
+    }

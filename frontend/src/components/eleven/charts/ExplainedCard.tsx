@@ -32,6 +32,7 @@ export default function ExplainedCard({
   hasData,
   emptyHint,
   loadError,
+  pending,
   children,
 }: {
   title: string;
@@ -45,6 +46,7 @@ export default function ExplainedCard({
   hasData: boolean;
   emptyHint: string;
   loadError?: string;
+  pending?: boolean;
   children: ReactNode;
 }) {
   const tone = verdict ? TONE[verdict.tone] : null;
@@ -79,6 +81,8 @@ export default function ExplainedCard({
           children
         ) : loadError ? (
           <p className="text-sm text-red-300">{loadError}</p>
+        ) : pending ? (
+          <p className="text-sm text-zinc-400">Loading…</p>
         ) : (
           <ChartEmpty hint={emptyHint} />
         )}

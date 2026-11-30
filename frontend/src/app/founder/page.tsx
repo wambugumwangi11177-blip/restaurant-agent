@@ -25,6 +25,11 @@ type RestaurantRow = {
     closes: number;
     open_problems: number;
   };
+  on_file?: {
+    deliveries: number;
+    handovers: number;
+    closes: number;
+  };
   staff: StaffRow[];
 };
 
@@ -78,6 +83,11 @@ export default function FounderHomePage() {
             <p className="mt-2 text-sm text-zinc-400">
               Today: {row.today.deliveries} deliveries · {row.today.handovers} handovers · {row.today.closes} closes
             </p>
+            {row.on_file && (row.on_file.deliveries + row.on_file.handovers + row.on_file.closes) > 0 && (
+              <p className="mt-1 text-sm text-zinc-300">
+                On file: {row.on_file.deliveries} deliveries · {row.on_file.handovers} handovers · {row.on_file.closes} closes
+              </p>
+            )}
             <ul className="mt-3 space-y-1 text-xs text-zinc-500">
               {row.staff.slice(0, 6).map((s) => (
                 <li key={s.email}>

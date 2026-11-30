@@ -140,7 +140,7 @@ export function useOwnerFeed() {
     const response = await api.get("/api/v1/store/approvals", {
       headers: { "Cache-Control": "no-cache" },
       params: { _: Date.now() },
-      timeout: 25_000,
+      timeout: 40_000,
     });
     setData(response.data);
   }

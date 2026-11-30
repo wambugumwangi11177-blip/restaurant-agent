@@ -61,6 +61,18 @@ def list_restaurant_snapshots_batched(db: Session) -> list[dict]:
         t.id: t
         for t in db.query(models.Tenant).filter(models.Tenant.id.in_(tenant_ids)).all()
     }
+    def _count_all(model) -> dict[int, int]:
+        rows = (
+            db.query(model.restaurant_id, func.count(model.id))
+            .filter(model.restaurant_id.in_(rids))
+            .group_by(model.restaurant_id)
+            .all()
+        )
+        return {rid: int(cnt) for rid, cnt in rows}
+
+    on_file_deliveries = _count_all(models.DeliveryReceipt)
+    on_file_handovers = _count_all(models.KitchenHandover)
+    on_file_closes = _count_all(models.DayClose)
     delivery_counts = _count_since(
         db, rids, models.DeliveryReceipt, models.DeliveryReceipt.received_at, start, end
     )
@@ -165,6 +177,11 @@ def list_restaurant_snapshots_batched(db: Session) -> list[dict]:
                 "handovers": handover_counts.get(restaurant.id, 0),
                 "closes": close_counts.get(restaurant.id, 0),
                 "open_problems": problem_counts.get(restaurant.id, 0),
+            },
+            "on_file": {
+                "deliveries": on_file_deliveries.get(restaurant.id, 0),
+                "handovers": on_file_handovers.get(restaurant.id, 0),
+                "closes": on_file_closes.get(restaurant.id, 0),
             },
             "staff": staff_rows,
         })

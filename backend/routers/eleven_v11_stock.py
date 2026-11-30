@@ -223,7 +223,9 @@ def count_history(db: Session = Depends(get_db), current_user=Depends(auth.get_c
 def use_trend(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
     _require_owner(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
-    since = utcnow() - timedelta(days=30)
+    from services.owner_sales_window import owner_sales_window
+
+    since, until = owner_sales_window(db, restaurant.id, 30)
     moves = (
         db.query(models.StockMovement)
         .join(models.InventoryItem)
@@ -231,6 +233,7 @@ def use_trend(db: Session = Depends(get_db), current_user=Depends(auth.get_curre
             models.InventoryItem.restaurant_id == restaurant.id,
             models.StockMovement.movement_type == models.StockMovementType.OUT,
             models.StockMovement.created_at >= since,
+            models.StockMovement.created_at <= until,
         )
         .all()
     )
@@ -247,9 +250,26 @@ def use_trend(db: Session = Depends(get_db), current_user=Depends(auth.get_curre
 def waste_bars(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
     _require_owner(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
-    rows = db.query(models.SpoilageRecord).filter(models.SpoilageRecord.restaurant_id == restaurant.id).limit(20).all()
-    bars = [{"reason": r.reason_code or "waste", "kes": float(r.quantity or 0) * 100} for r in rows]
-    return {"has_data": bool(bars), "bars": bars, "empty": "Starts when waste is logged."}
+    rows = (
+        db.query(
+            models.SpoilageRecord.reason_code,
+            sqlfunc.coalesce(sqlfunc.sum(models.SpoilageRecord.quantity * models.InventoryItem.cost_per_unit_cents), 0),
+        )
+        .join(models.InventoryItem, models.InventoryItem.id == models.SpoilageRecord.inventory_item_id)
+        .filter(models.SpoilageRecord.restaurant_id == restaurant.id)
+        .group_by(models.SpoilageRecord.reason_code)
+        .all()
+    )
+    bars = [
+        {"reason": reason or "waste", "kes": float(cents or 0) / 100.0}
+        for reason, cents in rows
+        if float(cents or 0) > 0
+    ]
+    return {
+        "has_data": bool(bars),
+        "bars": bars,
+        "empty": "Starts when waste is logged." if not bars else None,
+    }
 
 
 @router.get("/suppliers")

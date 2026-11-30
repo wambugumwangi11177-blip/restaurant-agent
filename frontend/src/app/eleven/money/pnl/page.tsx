@@ -41,11 +41,35 @@ function Dial({ label, plain, value, band, max, verdict }: { label: string; plai
 }
 
 export default function MonthlyPnlPage() {
-  const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
-  const [data, setData] = useState<{ lines?: Line[]; summary?: string; locked?: boolean } | null>(null);
+  const [period, setPeriod] = useState("");
+  const [periods, setPeriods] = useState<string[]>([]);
+  const [data, setData] = useState<{ lines?: Line[]; summary?: string; locked?: boolean; has_sales?: boolean } | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    api.get(`/api/v1/eleven/money/pnl/monthly/${period}`).then((r) => setData(r.data));
+    api
+      .get<{ periods?: { period: string; sales_kes: number }[] }>("/api/v1/eleven/money/pnl/periods")
+      .then((r) => {
+        const list = (r.data.periods ?? []).filter((row) => row.sales_kes > 0).map((row) => row.period);
+        setPeriods(list);
+        setPeriod((current) => current || list[0] || new Date().toISOString().slice(0, 7));
+      })
+      .catch(() => setPeriod((current) => current || new Date().toISOString().slice(0, 7)));
+  }, []);
+
+  useEffect(() => {
+    if (!period) return;
+    setLoading(true);
+    setError("");
+    api
+      .get(`/api/v1/eleven/money/pnl/monthly/${period}`)
+      .then((r) => setData(r.data))
+      .catch(() => {
+        setData(null);
+        setError("This month's profit and loss could not be loaded.");
+      })
+      .finally(() => setLoading(false));
   }, [period]);
 
   async function lock() {
@@ -95,7 +119,11 @@ export default function MonthlyPnlPage() {
             onChange={(e) => setPeriod(e.target.value)}
             className="min-h-10 rounded-xl border border-white/15 bg-black/30 px-3 text-zinc-100"
           />
+          {periods.length > 0 && (
+            <span className="text-xs text-zinc-500">Months with sales: {periods.slice(0, 6).join(", ")}</span>
+          )}
         </label>
+        {error && <p className="text-sm text-red-300">{error}</p>}
         <ExplainedCard
           title="This month so far"
           headline={has ? `You kept ${formatKes(net?.kes)} of ${formatKes(sales?.kes)}` : undefined}
@@ -105,6 +133,8 @@ export default function MonthlyPnlPage() {
           why="Costs are only as complete as what your team has entered. If bills or wages are missing, what you kept looks bigger than it really is."
           freshness="As entered · includes costs entered so far"
           hasData={has}
+          loadError={error || undefined}
+          pending={loading}
           emptyHint="Starts when the till connects."
         >
           <div className="space-y-3">

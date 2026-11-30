@@ -58,6 +58,7 @@ export function useOwnerGet<T = Record<string, unknown>>(path: string, deps: unk
           params: { _: Date.now() },
           headers: { "Cache-Control": "no-cache" },
           signal: controller.signal,
+          timeout: REQUEST_TIMEOUT_MS,
         });
         if (!cancel) setData(r.data as T);
       } catch (err) {

@@ -654,19 +654,22 @@ async def hand_to_kitchen(
 
 @router.get("/handovers")
 async def list_handovers(
+    limit: int = 50,
+    offset: int = 0,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.get_current_user),
 ):
     require_store_role(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
-    rows = (
-        db.query(models.KitchenHandover)
-        .filter(models.KitchenHandover.restaurant_id == restaurant.id)
-        .order_by(models.KitchenHandover.id.desc())
-        .limit(40)
-        .all()
-    )
-    return {"handovers": [_handover_public(db, row, current_user) for row in rows]}
+    from services.owner_list_queries import query_handovers_page, warm_store_list_lookups
+
+    rows = query_handovers_page(db, restaurant.id, limit=limit, offset=offset)
+    lookups = warm_store_list_lookups(db, handovers=rows)
+    return {
+        "handovers": [_handover_public(db, row, current_user, lookups=lookups) for row in rows],
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @router.get("/handovers/{handover_id}/photo")
@@ -769,19 +772,22 @@ async def record_spoilage(
 
 @router.get("/spoilage")
 async def list_spoilage(
+    limit: int = 50,
+    offset: int = 0,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.get_current_user),
 ):
     require_store_role(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
-    rows = (
-        db.query(models.SpoilageRecord)
-        .filter(models.SpoilageRecord.restaurant_id == restaurant.id)
-        .order_by(models.SpoilageRecord.id.desc())
-        .limit(40)
-        .all()
-    )
-    return {"spoilage": [_spoilage_public(db, row) for row in rows]}
+    from services.owner_list_queries import query_spoilage_page, warm_store_list_lookups
+
+    rows = query_spoilage_page(db, restaurant.id, limit=limit, offset=offset)
+    lookups = warm_store_list_lookups(db, spoilage=rows)
+    return {
+        "spoilage": [_spoilage_public(db, row, lookups=lookups) for row in rows],
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @router.get("/spoilage/{spoilage_id}/photo")
@@ -905,19 +911,22 @@ async def close_day(
 
 @router.get("/closes")
 async def list_closes(
+    limit: int = 50,
+    offset: int = 0,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.get_current_user),
 ):
     require_store_role(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
-    rows = (
-        db.query(models.DayClose)
-        .filter(models.DayClose.restaurant_id == restaurant.id)
-        .order_by(models.DayClose.id.desc())
-        .limit(40)
-        .all()
-    )
-    return {"closes": [_close_public(db, row) for row in rows]}
+    from services.owner_list_queries import query_closes_page, warm_store_list_lookups
+
+    rows = query_closes_page(db, restaurant.id, limit=limit, offset=offset)
+    lookups = warm_store_list_lookups(db, closes=rows)
+    return {
+        "closes": [_close_public(db, row, lookups=lookups) for row in rows],
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @router.get("/my-requests")

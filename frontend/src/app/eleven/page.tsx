@@ -30,14 +30,24 @@ function kesStake(item: FeedEvent): number {
 export default function ElevenHomePage() {
   const { data, error, refresh } = useOwnerFeed();
   const [today, setToday] = useState<Today | null>(null);
+  const [todayError, setTodayError] = useState("");
   const [done, setDone] = useState<DoneToday | null>(null);
   const [setup, setSetup] = useState<Setup | null>(null);
 
   useEffect(() => {
-    const bust = { params: { _: Date.now() }, headers: { "Cache-Control": "no-cache" } };
-    api.get("/api/v1/eleven/home/today", bust).then((t) => setToday(t.data)).catch(() => setToday(null));
-    api.get("/api/v1/eleven/home/done-today", bust).then((d) => setDone(d.data)).catch(() => undefined);
-    api.get("/api/v1/eleven/home/setup", bust).then((s) => setSetup(s.data)).catch(() => undefined);
+    const bust = { params: { _: Date.now() }, headers: { "Cache-Control": "no-cache" }, timeout: 40_000 };
+    api
+      .get("/api/v1/eleven/home/bootstrap", bust)
+      .then((r) => {
+        setToday(r.data.today);
+        setDone(r.data.done_today);
+        setSetup(r.data.setup);
+        setTodayError("");
+      })
+      .catch(() => {
+        setToday(null);
+        setTodayError("Today's summary could not be loaded.");
+      });
   }, []);
 
   const pending = useMemo(() => {
@@ -53,10 +63,11 @@ export default function ElevenHomePage() {
   return (
     <OwnerShell title="Home">
       {error && <p className="text-sm text-red-300">{error}</p>}
+      {todayError && <p className="text-sm text-red-300">{todayError}</p>}
       {!feedReady && !error && <p className="text-sm text-zinc-500">Loading decisions…</p>}
       <div className="owner-premium-stack">
           <div className="owner-glass-panel flex flex-wrap items-baseline justify-between gap-2 px-4 py-3">
-            <TodaySummary today={today} />
+            <TodaySummary today={today} failed={Boolean(todayError)} />
           </div>
 
           <h2 className="owner-label">Needs you</h2>
@@ -117,7 +128,8 @@ export default function ElevenHomePage() {
   );
 }
 
-function TodaySummary({ today }: { today: Today | null }) {
+function TodaySummary({ today, failed }: { today: Today | null; failed?: boolean }) {
+  if (failed) return <p className="text-sm text-red-300">Could not load today&apos;s sales.</p>;
   if (!today) return <p className="text-sm text-zinc-400">Loading today…</p>;
   if (!today.has_sales) {
     return (

@@ -34,16 +34,13 @@ EXPOSE 8000
 # on this deploy path (found 2026-07-07 — Procfile's release: line was dead
 # code for this specific Railway configuration).
 #
-# --workers 1 (was 2, found 2026-07-07): slowapi's rate limiter uses
-# in-process memory with no Redis backing it, so 2 worker processes meant 2
-# independent counters — a client's requests round-robin across both,
-# silently doubling every configured rate limit (login lockout protection
-# was ~50% as effective as intended). Single worker makes the counter
-# authoritative again; see rate_limit.py's docstring for the full tradeoff
-# and the real fix (Redis-backed storage) if traffic ever needs >1 worker.
+# --workers defaults to 2: owner dashboards fire many parallel API calls; one
+# worker queues them past axios's 25s timeout. Tradeoff: slowapi rate limits are
+# per-worker in memory (see rate_limit.py) — tune GUNICORN_WORKERS (1 to stay
+# strict on login lockouts, 2+ for throughput).
 # --timeout 60: a worker whose request runs longer than this is killed and
 # restarted, so a single hung upstream (LLM/Twilio/M-Pesa) can't wedge the one
 # worker indefinitely. It sits above the app-level client timeouts (LLM 30s,
 # Twilio 10s) so those fire first and degrade gracefully; the gunicorn timeout
 # is the last-resort backstop. Tunable via GUNICORN_TIMEOUT.
-CMD ["sh", "-c", "alembic upgrade head && python -c 'from leviii_test_seed import provision_test_data_from_env; provision_test_data_from_env()' && gunicorn main:app --workers 1 --worker-class uvicorn.workers.UvicornWorker --timeout ${GUNICORN_TIMEOUT:-60} --bind 0.0.0.0:$PORT"]
+CMD ["sh", "-c", "alembic upgrade head && python -c 'from leviii_test_seed import provision_test_data_from_env; provision_test_data_from_env()' && gunicorn main:app --workers ${GUNICORN_WORKERS:-2} --worker-class uvicorn.workers.UvicornWorker --timeout ${GUNICORN_TIMEOUT:-60} --bind 0.0.0.0:$PORT"]

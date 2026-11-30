@@ -480,12 +480,13 @@ def _run_fraud_check_job():
 def _run_approval_reminders_job():
     try:
         from database import SessionLocal
-        from services.approval_workflow import process_all_due_reminders
+        from services.approval_workflow import backfill_missing_reminders, process_all_due_reminders
         from services.day_close_reminders import process_all_day_close_reminders
         from services.register_reminders import process_all_register_reminders
 
         db = SessionLocal()
         try:
+            backfill_missing_reminders(db)
             process_all_due_reminders(db)
             process_all_day_close_reminders(db)
             process_all_register_reminders(db)

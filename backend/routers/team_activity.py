@@ -83,4 +83,5 @@ def team_activity(
         before=before,
         limit=limit,
         open_problems_only=True,
+        include_operational_history=True,
     )

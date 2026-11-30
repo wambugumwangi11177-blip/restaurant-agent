@@ -87,6 +87,92 @@ def home_done_today(
     }
 
 
+@router.get("/bootstrap")
+def home_bootstrap(
+    db: Session = Depends(get_db),
+    current_user=Depends(auth.get_current_user),
+):
+    """Single round-trip for Home — avoids serializing the worker on 3 parallel calls."""
+    _require_owner(current_user)
+    restaurant = get_or_create_restaurant(db, current_user)
+    from services.owner_sales_data import restaurant_has_paid_sales
+
+    today = today_sales_snapshot(db, restaurant.id)
+    today["has_sales_history"] = restaurant_has_paid_sales(db, restaurant.id)
+    if not today.get("has_sales") and today["has_sales_history"]:
+        today["empty_sales"] = "No sales yet today — your imported history is on Money."
+    start = eat_day_start(utcnow())
+    handovers = (
+        db.query(func.count(models.KitchenHandover.id))
+        .filter(
+            models.KitchenHandover.restaurant_id == restaurant.id,
+            models.KitchenHandover.created_at >= start,
+            models.KitchenHandover.owner_review_status.in_(("approved", "matched")),
+        )
+        .scalar()
+        or 0
+    )
+    deliveries = (
+        db.query(func.count(models.DeliveryReceipt.id))
+        .filter(
+            models.DeliveryReceipt.restaurant_id == restaurant.id,
+            models.DeliveryReceipt.received_at >= start,
+            models.DeliveryReceipt.status == "checked",
+        )
+        .scalar()
+        or 0
+    )
+    parts = []
+    if handovers:
+        parts.append(f"{handovers} handover{'s' if handovers != 1 else ''} matched")
+    if deliveries:
+        parts.append(f"{deliveries} deliver{'ies' if deliveries != 1 else 'y'} checked")
+    done = {
+        "handovers_matched": int(handovers),
+        "deliveries_checked": int(deliveries),
+        "summary": ", ".join(parts) if parts else None,
+        "empty": "Nothing recorded yet today.",
+    }
+    jack = (
+        db.query(models.User)
+        .filter(
+            models.User.active_restaurant_id == restaurant.id,
+            models.User.staff_role == models.StaffRole.STOCKKEEPER,
+        )
+        .first()
+    )
+    jack_done = False
+    if jack:
+        prog = (
+            db.query(models.StaffSetupProgress)
+            .filter(models.StaffSetupProgress.user_id == jack.id)
+            .first()
+        )
+        jack_done = bool(prog and prog.questionnaire_completed_at)
+    binding = db.query(PosSourceBinding).filter_by(restaurant_id=restaurant.id).first()
+    till_rows = 0
+    if binding:
+        till_rows = db.query(func.count(PosInbox.id)).filter(PosInbox.binding_id == binding.id).scalar() or 0
+    staff = (
+        db.query(func.count(models.User.id))
+        .filter(
+            models.User.active_restaurant_id == restaurant.id,
+            models.User.role == models.Role.STAFF,
+        )
+        .scalar()
+        or 0
+    )
+    setup = {
+        "steps": [
+            {"id": "jack_questions", "done": jack_done, "label": "Jack: answer setup questions", "href": "/eleven/more/team"},
+            {"id": "till", "done": till_rows > 0, "label": "Connect the till", "href": "/eleven/settings/till"},
+            {"id": "staff", "done": staff >= 2, "label": "Add staff", "href": "/eleven/more/team"},
+        ],
+        "all_done": jack_done and till_rows > 0 and staff >= 2,
+    }
+    return {"today": today, "done_today": done, "setup": setup}
+
+
 @router.get("/setup")
 def home_setup(
     db: Session = Depends(get_db),

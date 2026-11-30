@@ -182,6 +182,9 @@ def draft_purchase_order(
 
     attach_draft_to_notes(po, build_invoice_draft(db, po))
     db.commit()
+    from services.approval_workflow import ensure_reminder_row
+
+    ensure_reminder_row(db, restaurant_id, "restock", po.id, requested_by_user_id)
 
     from events.bus import emit_async, EventType
     emit_async(EventType.PURCHASE_ORDER_CREATED, {

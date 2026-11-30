@@ -16,7 +16,7 @@ type Delivery = {
 };
 
 export default function DeliveryPriceConfirm() {
-  const [rows, setRows] = useState<Delivery[]>([]);
+  const [rows, setRows] = useState<Delivery[] | null>(null);
   const [prices, setPrices] = useState<Record<number, string>>({});
   const [photos, setPhotos] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
@@ -59,7 +59,9 @@ export default function DeliveryPriceConfirm() {
       <p className="text-sm text-zinc-400">Key unit prices from the invoice photo. Jack never sees these numbers.</p>
       {error && <p className="text-sm text-red-300">{error}</p>}
       {message && <p className="text-sm text-[var(--text)]">{message}</p>}
-      {rows.length === 0 ? (
+      {rows === null && !error ? (
+        <p className="text-sm text-zinc-400">Loading deliveries…</p>
+      ) : error || !rows ? null : rows.length === 0 ? (
         <p className="owner-glass-panel rounded-3xl p-4 text-sm text-zinc-300">
           No deliveries yet. They appear here after Jack receives goods and keys the invoice photo.
         </p>

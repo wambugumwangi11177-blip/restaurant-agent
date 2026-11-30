@@ -15,8 +15,6 @@ from sqlalchemy.orm import Session
 
 import auth
 import models
-from ai.menu_engineer import get_menu_engineering
-from ai.revenue_forecaster import get_revenue_forecast
 from database import get_db
 from routers.deps import get_or_create_restaurant
 from routers.eleven_owner import _require_owner
@@ -30,12 +28,15 @@ router = APIRouter(prefix="/eleven/money", tags=["eleven-money-v11"])
 
 
 def _orders(db, rid, days=90):
-    since = utcnow() - timedelta(days=days)
+    from services.owner_sales_window import owner_sales_window
+
+    since, until = owner_sales_window(db, rid, days)
     return (
         db.query(models.Order)
         .filter(
             models.Order.restaurant_id == rid,
             models.Order.created_at >= since,
+            models.Order.created_at <= until,
             models.Order.is_paid.is_(True),
             models.Order.status != models.OrderStatus.CANCELLED,
         )
@@ -45,53 +46,23 @@ def _orders(db, rid, days=90):
 
 @router.get("/forecast")
 def money_forecast(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
-    _require_owner(current_user)
-    restaurant = get_or_create_restaurant(db, current_user)
-    data = get_revenue_forecast(db, restaurant.id)
-    days = data.get("forecast") or []
-    points = [
-        {
-            "day": row.get("date"),
-            "low_kes": (row.get("low") or row.get("confidence_low") or 0) / 100.0,
-            "high_kes": (row.get("high") or row.get("confidence_high") or 0) / 100.0,
-            "mid_kes": (row.get("predicted_revenue") or row.get("revenue") or 0) / 100.0,
-        }
-        for row in days
-    ]
-    plates = (data.get("category_breakdown") or [])[:8]
-    has_history = restaurant_has_paid_sales(db, restaurant.id)
-    return {
-        "has_sales": bool(points) or has_history,
-        "points": points,
-        "plates_by_dish": [
-            {"name": p.get("category") or p.get("name"), "plates": p.get("qty", 0)} for p in plates
-        ],
-        "empty": sales_empty_hint(has_history),
-    }
+    from services.money_board_context import MoneyContext, forecast_chart
+
+    return forecast_chart(MoneyContext(db, current_user))
 
 
 @router.get("/waterfall")
 def money_waterfall(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
-    _require_owner(current_user)
-    restaurant = get_or_create_restaurant(db, current_user)
-    pnl = owner_pnl_sync(db, current_user)
-    if not pnl.get("has_sales"):
-        return {"has_sales": False, "steps": [], "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id))}
-    pay_label = "Pay" if pnl["labor_cents"] > 0 else "Pay (add in Settings)"
-    steps = [
-        {"label": "Sales", "kes": pnl["revenue_cents"] / 100.0},
-        {"label": "Food cost", "kes": -(pnl["food_cost_cents"] / 100.0)},
-        {"label": "Gross profit", "kes": pnl["gross_margin_cents"] / 100.0},
-        {"label": "Bills", "kes": -(pnl["bills_cents"] / 100.0)},
-        {"label": pay_label, "kes": -(pnl["labor_cents"] / 100.0)},
-        {"label": "Net", "kes": pnl["net_cents"] / 100.0},
-    ]
-    return {"has_sales": True, "steps": steps, "empty": None}
+    from services.money_board_context import MoneyContext, waterfall_chart
+
+    return waterfall_chart(MoneyContext(db, current_user))
 
 
 def owner_pnl_sync(db, current_user):
     restaurant = get_or_create_restaurant(db, current_user)
-    since = utcnow() - timedelta(days=30)
+    from services.owner_sales_window import owner_sales_window
+
+    since, until = owner_sales_window(db, restaurant.id, 30)
     revenue_cents = int(
         db.query(func.coalesce(func.sum(models.Order.total), 0))
         .filter(
@@ -99,15 +70,16 @@ def owner_pnl_sync(db, current_user):
             models.Order.is_paid.is_(True),
             models.Order.status != models.OrderStatus.CANCELLED,
             models.Order.created_at >= since,
+            models.Order.created_at <= until,
         )
         .scalar()
         or 0
     )
     cost_map = dish_cost_map(db, restaurant.id)
-    food_cost_cents = food_cost_cents_for_window(db, restaurant.id, cost_map, since=since)
+    food_cost_cents = food_cost_cents_for_window(db, restaurant.id, cost_map, since=since, until=until)
     from services.owner_operating_costs import operating_costs_cents_for_period
 
-    bills_cents = operating_costs_cents_for_period(db, restaurant.id, since, utcnow())
+    bills_cents = operating_costs_cents_for_period(db, restaurant.id, since, until)
     labor_cents = int(
         db.query(func.coalesce(func.sum(models.LaborShift.labor_cost), 0))
         .filter(models.LaborShift.restaurant_id == restaurant.id, models.LaborShift.shift_date >= since.date())
@@ -255,312 +227,58 @@ def export_pdf(period: str, db: Session = Depends(get_db), current_user=Depends(
 
 @router.get("/where")
 def where_money(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
-    _require_owner(current_user)
-    restaurant = get_or_create_restaurant(db, current_user)
-    pnl = owner_pnl_sync(db, current_user)
-    if not pnl.get("has_sales"):
-        return {"has_sales": False, "slices": [], "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id))}
-    rev = pnl["revenue_cents"]
-    slices = [
-        {"name": "Food", "kes": pnl["food_cost_cents"] / 100},
-        {"name": "Bills", "kes": pnl["bills_cents"] / 100},
-        {"name": "Pay", "kes": pnl["labor_cents"] / 100},
-        {"name": "Left over", "kes": max(0, pnl["net_cents"]) / 100},
-    ]
-    return {"has_sales": True, "slices": slices, "revenue_kes": rev / 100, "empty": None}
+    from services.money_board_context import MoneyContext, where_chart
+
+    return where_chart(MoneyContext(db, current_user))
 
 
 @router.get("/food-cost-series")
 def food_cost_series(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
-    _require_owner(current_user)
-    restaurant = get_or_create_restaurant(db, current_user)
-    prefs = read_prefs(restaurant)
-    target = float(prefs.get("food_cost_target_pct") or 32)
-    cost_map = dish_cost_map(db, restaurant.id)
-    points = []
-    for w in range(8):
-        since = utcnow() - timedelta(days=(w + 1) * 7)
-        until = utcnow() - timedelta(days=w * 7)
-        rev = int(
-            db.query(func.coalesce(func.sum(models.Order.total), 0))
-            .filter(
-                models.Order.restaurant_id == restaurant.id,
-                models.Order.created_at >= since,
-                models.Order.created_at < until,
-                models.Order.is_paid.is_(True),
-                models.Order.status != models.OrderStatus.CANCELLED,
-            )
-            .scalar()
-            or 0
-        )
-        food = food_cost_cents_for_window(db, restaurant.id, cost_map, since=since, until=until)
-        pct = round(100 * food / rev, 1) if rev else None
-        points.append({"week": f"-{w + 1}w", "pct": pct, "over_target": pct is not None and pct > target})
-    has = any(p["pct"] is not None for p in points)
-    return {"has_sales": has, "points": list(reversed(points)), "target_pct": target, "empty": "Starts when recipes and sales exist."}
+    from services.money_board_context import MoneyContext, food_chart
+
+    return food_chart(MoneyContext(db, current_user))
 
 
 @router.get("/payments")
 def payments_split(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
-    _require_owner(current_user)
-    restaurant = get_or_create_restaurant(db, current_user)
-    orders = _orders(db, restaurant.id, 30)
-    cash = mpesa = card = 0
-    for o in orders:
-        amt = int(o.total or 0)
-        if o.payment_method == models.PaymentMethod.CASH:
-            cash += amt
-        elif o.payment_method == models.PaymentMethod.MPESA:
-            mpesa += amt
-        elif o.payment_method == models.PaymentMethod.CARD:
-            card += amt
-    total = cash + mpesa + card
-    return {
-        "has_sales": total > 0,
-        "slices": [
-            {"name": "Cash", "kes": cash / 100},
-            {"name": "M-Pesa", "kes": mpesa / 100},
-            {"name": "Card", "kes": card / 100},
-        ],
-        "drawer_expected_kes": cash / 100,
-        "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id)),
-    }
+    from services.money_board_context import MoneyContext, payments_chart
+
+    return payments_chart(MoneyContext(db, current_user))
 
 
 @router.get("/bills")
 def money_bills(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
-    _require_owner(current_user)
-    restaurant = get_or_create_restaurant(db, current_user)
-    rows = (
-        db.query(models.RunningCost)
-        .filter(models.RunningCost.restaurant_id == restaurant.id)
-        .order_by(models.RunningCost.id.desc())
-        .limit(40)
-        .all()
-    )
-    paid = due = unknown = 0
-    for r in rows:
-        if r.status == "unknown" or r.amount_cents == 0:
-            unknown += 1
-        elif r.payment_state == "paid":
-            paid += 1
-        else:
-            due += 1
-    from collections import defaultdict
+    from services.money_board_context import MoneyContext, bills_chart
 
-    orders = _orders(db, restaurant.id, 30)
-    sales_by_day: dict[str, int] = defaultdict(int)
-    for o in orders:
-        if not o.created_at:
-            continue
-        key = o.created_at.date().isoformat()
-        sales_by_day[key] += int(o.total or 0)
-    bill_by_day: dict[str, int] = defaultdict(int)
-    bill_labels: dict[str, str] = {}
-    largest_on_day: dict[str, int] = {}
-    for r in rows:
-        if r.status != "approved" or not int(r.amount_cents or 0):
-            continue
-        due = r.next_due_on
-        if due is None and r.approved_at:
-            due = r.approved_at.date()
-        if due is None:
-            continue
-        key = due.isoformat()
-        amt = int(r.amount_cents or 0)
-        bill_by_day[key] += amt
-        if amt >= largest_on_day.get(key, 0):
-            largest_on_day[key] = amt
-            bill_labels[key] = (r.label or r.kind or "Bill").replace("[DEMO] ", "")
-
-    days = sorted(set(sales_by_day.keys()) | set(bill_by_day.keys()))[-30:]
-    if not days:
-        days = sorted(sales_by_day.keys())[-30:]
-    series = []
-    running = 0
-    lowest_kes = None
-    lowest_day = None
-    lowest_bill = None
-    for day in days:
-        sales = sales_by_day.get(day, 0)
-        bills = bill_by_day.get(day, 0)
-        running += sales - bills
-        after = running / 100.0
-        series.append({"day": day, "after_bills_kes": after, "bills_kes": bills / 100.0})
-        if lowest_kes is None or after < lowest_kes:
-            lowest_kes = after
-            lowest_day = day
-            if bills > 0:
-                lowest_bill = bill_labels.get(day)
-    has = bool(rows)
-    return {
-        "has_sales": has,
-        "paid": paid,
-        "due": due,
-        "unknown": unknown,
-        "cash_after_bills": series,
-        "lowest_after_bills_kes": lowest_kes,
-        "lowest_day": lowest_day,
-        "lowest_bill_label": lowest_bill,
-        "empty": "Starts when bills are added in Settings.",
-    }
+    return bills_chart(MoneyContext(db, current_user))
 
 
 @router.get("/goals")
 def money_goals(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
-    _require_owner(current_user)
-    restaurant = get_or_create_restaurant(db, current_user)
-    prefs = read_prefs(restaurant)
-    since = utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    sales = (
-        db.query(func.coalesce(func.sum(models.Order.total), 0))
-        .filter(
-            models.Order.restaurant_id == restaurant.id,
-            models.Order.created_at >= since,
-            models.Order.is_paid.is_(True),
-            models.Order.status != models.OrderStatus.CANCELLED,
-        )
-        .scalar()
-        or 0
-    )
-    target_kes = float(prefs.get("monthly_sales_target_kes") or 0)
-    return {
-        "has_sales": sales > 0,
-        "sales_kes": sales / 100,
-        "target_kes": target_kes,
-        "progress_pct": round(100 * (sales / 100) / target_kes, 1) if target_kes and sales else None,
-        "food_cost_target_pct": prefs.get("food_cost_target_pct"),
-        "empty": "Set targets in Settings.",
-    }
+    from services.money_board_context import MoneyContext, goals_chart
+
+    return goals_chart(MoneyContext(db, current_user))
 
 
 @router.get("/dishes/summary")
 def dishes_summary(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
-    _require_owner(current_user)
-    restaurant = get_or_create_restaurant(db, current_user)
-    eng = get_menu_engineering(db, restaurant.id)
-    matrix = eng.get("matrix") or []
-    sold = [
-        m
-        for m in matrix
-        if int(m.get("qty_sold") or 0) > 0 and "(demo)" not in (m.get("name") or "").lower()
-    ]
-    if not sold:
-        return {"has_sales": False, "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id))}
-    quad = [
-        {
-            "name": i.get("name"),
-            "x": float(i.get("popularity_pct") or 0),
-            "y": float(i.get("margin_pct") or 0),
-            "class": i.get("classification"),
-        }
-        for i in sold[:24]
-    ]
-    plate_profit = sorted(sold, key=lambda m: int(m.get("contribution") or 0), reverse=True)[:8]
-    bestsellers = sorted(sold, key=lambda m: int(m.get("qty_sold") or 0), reverse=True)[:8]
-    pareto = eng.get("pareto") or {}
-    since = utcnow() - timedelta(days=30)
-    type_rows = (
-        db.query(models.Order.order_type, func.coalesce(func.sum(models.Order.total), 0))
-        .filter(
-            models.Order.restaurant_id == restaurant.id,
-            models.Order.is_paid.is_(True),
-            models.Order.status != models.OrderStatus.CANCELLED,
-            models.Order.created_at >= since,
-        )
-        .group_by(models.Order.order_type)
-        .all()
-    )
-    delivery_vs_dine = [
-        {"channel": (row[0].value if hasattr(row[0], "value") else str(row[0] or "unknown")), "kes": int(row[1]) / 100}
-        for row in type_rows
-    ]
-    group_labels = {
-        "Star": "Sells well and pays well",
-        "Plowhorse": "Sells well, thin profit",
-        "Puzzle": "Pays well, sells slowly",
-        "Dog": "Slow and thin",
-    }
-    menu_groups: list[dict] = []
-    for key, label in group_labels.items():
-        names = [m["name"] for m in sold if m.get("classification") == key]
-        if names:
-            menu_groups.append({"id": key, "label": label, "dishes": names[:12]})
-    stars = sum(1 for m in sold if m.get("classification") == "Star")
-    workhorses = sum(1 for m in sold if m.get("classification") == "Plowhorse")
-    suggestions = []
-    for rec in (eng.get("recommendations") or [])[:5]:
-        suggestions.append(
-            {
-                "title": f"{rec.get('action')}: {rec.get('item')}",
-                "detail": rec.get("reason") or rec.get("impact") or "",
-            }
-        )
-    return {
-        "has_sales": True,
-        "dish_count": len(sold),
-        "stars_count": stars,
-        "workhorses_count": workhorses,
-        "menu_groups": menu_groups,
-        "quadrant": quad,
-        "plate_profit": [{"name": m["name"], "kes": int(m.get("contribution") or 0) / 100} for m in plate_profit],
-        "bestsellers": [{"name": m["name"], "plates": int(m.get("qty_sold") or 0)} for m in bestsellers],
-        "pareto": pareto.get("items") or [],
-        "suggestions": suggestions,
-        "delivery_vs_dine": delivery_vs_dine,
-        "freshness": "Live · from your sales",
-        "empty": None,
-    }
+    from services.money_board_context import MoneyContext, dishes_chart
+
+    return dishes_chart(MoneyContext(db, current_user))
 
 
 @router.get("/heatmap")
 def sales_heatmap(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
-    _require_owner(current_user)
-    restaurant = get_or_create_restaurant(db, current_user)
-    orders = _orders(db, restaurant.id, 30)
-    grid: dict[tuple[int, int], int] = defaultdict(int)
-    for o in orders:
-        if not o.created_at:
-            continue
-        dow = o.created_at.weekday()
-        hour = o.created_at.hour
-        grid[(dow, hour)] += int(o.total or 0)
-    cells = [{"dow": d, "hour": h, "kes": v / 100} for (d, h), v in grid.items()]
-    return {
-        "has_sales": bool(cells) or restaurant_has_paid_sales(db, restaurant.id),
-        "cells": cells,
-        "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id)),
-    }
+    from services.money_board_context import MoneyContext, heatmap_chart
+
+    return heatmap_chart(MoneyContext(db, current_user))
 
 
 @router.get("/three-month")
 def three_month(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
-    _require_owner(current_user)
-    restaurant = get_or_create_restaurant(db, current_user)
-    bars = []
-    for m in range(3):
-        start = (utcnow().replace(day=1) - timedelta(days=32 * m)).replace(day=1)
-        end = (start + timedelta(days=32)).replace(day=1)
-        total = (
-            db.query(func.coalesce(func.sum(models.Order.total), 0))
-            .filter(
-                models.Order.restaurant_id == restaurant.id,
-                models.Order.created_at >= start,
-                models.Order.created_at < end,
-                models.Order.is_paid.is_(True),
-            )
-            .scalar()
-            or 0
-        )
-        bars.append({"month": start.strftime("%Y-%m"), "kes": total / 100})
-    avg = sum(b["kes"] for b in bars) / len(bars) if bars else 0
-    now = utcnow()
-    out = list(reversed(bars))
-    if out and out[-1]["month"] == now.strftime("%Y-%m"):
-        out[-1]["partial"] = True
-        out[-1]["month"] = f"{out[-1]['month']} (partial)"
-    has = any(b["kes"] for b in bars) or restaurant_has_paid_sales(db, restaurant.id)
-    return {"has_sales": has, "bars": out, "average_kes": avg, "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id))}
+    from services.money_board_context import MoneyContext, three_month_chart
+
+    return three_month_chart(MoneyContext(db, current_user))
 
 
 @router.get("/waste")
@@ -651,59 +369,40 @@ def voids_by_staff(db: Session = Depends(get_db), current_user=Depends(auth.get_
 
 @router.get("/supplier-prices")
 def supplier_prices(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
+    from services.money_board_context import MoneyContext, suppliers_chart
+
+    return suppliers_chart(db, MoneyContext(db, current_user))
+
+
+@router.get("/pnl/periods")
+def pnl_periods(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
+    """Calendar months that have paid sales, newest first — so Oct/Nov imports are selectable."""
     _require_owner(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
-    items = (
-        db.query(models.InventoryItem)
-        .filter(models.InventoryItem.restaurant_id == restaurant.id)
-        .order_by(models.InventoryItem.id)
-        .limit(12)
+    year = extract("year", models.Order.created_at)
+    month = extract("month", models.Order.created_at)
+    rows = (
+        db.query(year, month, func.coalesce(func.sum(models.Order.total), 0))
+        .filter(
+            models.Order.restaurant_id == restaurant.id,
+            models.Order.is_paid.is_(True),
+            models.Order.status != models.OrderStatus.CANCELLED,
+        )
+        .group_by(year, month)
         .all()
     )
-    supplier_ids = {i.default_supplier_id for i in items if i.default_supplier_id}
-    suppliers = {}
-    if supplier_ids:
-        for sid, name in db.query(models.Supplier.id, models.Supplier.name).filter(models.Supplier.id.in_(supplier_ids)).all():
-            suppliers[sid] = name
-    item_ids = [i.id for i in items if i.cost_per_unit]
-    pos_by_item: dict[int, list] = defaultdict(list)
-    if item_ids:
-        pos_rows = (
-            db.query(models.PurchaseOrder)
-            .filter(
-                models.PurchaseOrder.restaurant_id == restaurant.id,
-                models.PurchaseOrder.inventory_item_id.in_(item_ids),
-                models.PurchaseOrder.cost_per_unit.isnot(None),
-            )
-            .order_by(models.PurchaseOrder.id.desc())
-            .limit(72)
-            .all()
-        )
-        for p in pos_rows:
-            if len(pos_by_item[p.inventory_item_id]) < 6:
-                pos_by_item[p.inventory_item_id].append(p)
-    lines = []
-    for i in items:
-        if not i.cost_per_unit:
+    periods = []
+    for y, m, total in rows:
+        if not y or not m:
             continue
-        supplier_name = suppliers.get(i.default_supplier_id or 0, "")
-        pos = pos_by_item.get(i.id, [])
-        trend = [
-            {
-                "at": (p.ordered_at or p.created_at).date().isoformat() if (p.ordered_at or p.created_at) else "",
-                "kes_per_unit": (p.cost_per_unit or 0) / 100,
-            }
-            for p in reversed(pos)
-        ]
-        if not trend:
-            trend = [{"at": "latest", "kes_per_unit": (i.cost_per_unit or 0)}]
-        kes = float(i.cost_per_unit or 0)
-        lines.append(
-            {
-                "name": i.item_name,
-                "supplier": supplier_name,
-                "kes_per_unit": kes,
-                "trend": trend,
-            }
-        )
-    return {"has_sales": bool(lines), "lines": lines, "empty": "Starts when invoice prices are confirmed."}
+        periods.append({"period": f"{int(y):04d}-{int(m):02d}", "sales_kes": int(total or 0) / 100})
+    periods.sort(key=lambda row: row["period"], reverse=True)
+    return {"periods": periods}
+
+
+@router.get("/board")
+def money_board(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
+    """One payload for the Money screen so the page is a single round trip."""
+    from services.money_board_context import money_board_payload
+
+    return money_board_payload(db, current_user)

@@ -9,7 +9,8 @@ import models
 from database import get_db
 from founder_auth import require_founder
 from restaurant_scope import get_restaurant_by_id
-from services.founder_console import list_restaurant_snapshots, restaurant_snapshot
+from services.founder_console import restaurant_snapshot
+from services.founder_list_queries import list_restaurant_snapshots_batched
 from services.team_activity_feed import build_team_activity
 from staff_audit import record_entry
 from time_utils import utcnow
@@ -22,7 +23,7 @@ def founder_restaurants(
     db: Session = Depends(get_db),
     _: models.User = Depends(require_founder),
 ):
-    return {"restaurants": list_restaurant_snapshots(db)}
+    return {"restaurants": list_restaurant_snapshots_batched(db)}
 
 
 @router.get("/restaurants/{restaurant_id}")
@@ -52,6 +53,8 @@ def founder_team_activity(
         before=before,
         limit=limit,
         open_problems_only=False,
+        include_operational_history=True,
+        problems_all_users=True,
     )
 
 

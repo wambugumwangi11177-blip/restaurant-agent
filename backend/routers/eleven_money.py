@@ -16,34 +16,14 @@ from datetime import timedelta
 
 router = APIRouter(prefix="/eleven/money", tags=["eleven-money"])
 
-from services.owner_sales_data import paid_sales_revenue_cents, restaurant_has_paid_sales, sales_empty_hint
-from services.owner_today import today_sales_snapshot
-
-
 @router.get("/today")
 def money_today_strip(
     db: Session = Depends(get_db),
     current_user=Depends(auth.get_current_user),
 ):
-    _require_owner(current_user)
-    restaurant = get_or_create_restaurant(db, current_user)
-    payload = today_sales_snapshot(db, restaurant.id)
-    has_history = restaurant_has_paid_sales(db, restaurant.id)
-    since_7d = utcnow() - timedelta(days=7)
-    week_cents = paid_sales_revenue_cents(db, restaurant.id, since=since_7d)
-    payload["has_sales_history"] = has_history
-    payload["week_sales_kes"] = week_cents / 100.0
-    target_cents = int(getattr(restaurant, "monthly_sales_target_cents", 0) or 0)
-    daily_target = target_cents // 30 if target_cents else None
-    revenue_cents = int(payload["sales_kes"] * 100)
-    break_even_hour = None
-    if daily_target and revenue_cents >= daily_target:
-        break_even_hour = "passed"
-    elif daily_target and revenue_cents > 0:
-        break_even_hour = "before_close"
-    payload["break_even"] = break_even_hour
-    payload["empty"] = sales_empty_hint(has_history)
-    return payload
+    from services.money_board_context import MoneyContext, today_chart
+
+    return today_chart(MoneyContext(db, current_user))
 
 
 @router.get("/series/sales")
@@ -52,39 +32,9 @@ def money_sales_series(
     db: Session = Depends(get_db),
     current_user=Depends(auth.get_current_user),
 ):
-    _require_owner(current_user)
-    restaurant = get_or_create_restaurant(db, current_user)
-    days = max(7, min(days, 90))
-    since = utcnow() - timedelta(days=days)
-    orders = (
-        db.query(models.Order)
-        .filter(
-            models.Order.restaurant_id == restaurant.id,
-            models.Order.created_at >= since,
-            models.Order.is_paid.is_(True),
-            models.Order.status != models.OrderStatus.CANCELLED,
-        )
-        .all()
-    )
-    by_day: dict[str, int] = {}
-    for o in orders:
-        if o.created_at:
-            key = o.created_at.date().isoformat()
-            by_day[key] = by_day.get(key, 0) + int(o.total or 0)
-    points = [{"day": d, "revenue_kes": c / 100.0} for d, c in sorted(by_day.items())]
-    this_week = sum(c for d, c in by_day.items() if d >= (utcnow() - timedelta(days=7)).date().isoformat())
-    last_week_start = (utcnow() - timedelta(days=14)).date().isoformat()
-    last_week_end = (utcnow() - timedelta(days=7)).date().isoformat()
-    last_week = sum(c for d, c in by_day.items() if last_week_start <= d < last_week_end)
-    has_history = restaurant_has_paid_sales(db, restaurant.id)
-    return {
-        "days": days,
-        "points": points,
-        "has_sales": bool(points) or has_history,
-        "this_week_kes": this_week / 100.0,
-        "last_week_kes": last_week / 100.0,
-        "empty": sales_empty_hint(has_history),
-    }
+    from services.money_board_context import MoneyContext, series_chart
+
+    return series_chart(MoneyContext(db, current_user), days)
 
 
 @router.get("/pnl")

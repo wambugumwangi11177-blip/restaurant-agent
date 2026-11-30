@@ -16,21 +16,24 @@ router = APIRouter(prefix="/eleven/outcomes", tags=["eleven-outcomes"])
 
 @router.get("/handovers")
 async def owner_handover_timeline(
+    limit: int = 50,
+    offset: int = 0,
     db: Session = Depends(get_db),
     current_user=Depends(auth.get_current_user),
 ):
     _require_owner(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
     from routers.store_control import _handover_public
+    from services.owner_list_queries import count_rows, query_handovers_page, warm_store_list_lookups
 
-    rows = (
-        db.query(models.KitchenHandover)
-        .filter(models.KitchenHandover.restaurant_id == restaurant.id)
-        .order_by(models.KitchenHandover.id.desc())
-        .limit(60)
-        .all()
-    )
-    return {"handovers": [_handover_public(db, row, current_user) for row in rows]}
+    rows = query_handovers_page(db, restaurant.id, limit=limit, offset=offset)
+    lookups = warm_store_list_lookups(db, handovers=rows)
+    return {
+        "handovers": [_handover_public(db, row, current_user, lookups=lookups) for row in rows],
+        "total": count_rows(db, models.KitchenHandover, restaurant.id),
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @router.get("/stock")

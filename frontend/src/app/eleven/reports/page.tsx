@@ -38,6 +38,7 @@ export default function ElevenReportsPage() {
   const pathname = usePathname() ?? "";
   const { data, error } = useOwnerFeed();
   const [sales, setSales] = useState<SalesSummary | null>(null);
+  const [salesError, setSalesError] = useState("");
   const zone = data?.timezone;
   const [now] = useState(() => Date.now());
 
@@ -47,8 +48,11 @@ export default function ElevenReportsPage() {
         headers: { "Cache-Control": "no-cache" },
         params: { _: Date.now() },
       })
-      .then((r) => setSales(r.data))
-      .catch(() => undefined);
+      .then((r) => {
+        setSales(r.data);
+        setSalesError("");
+      })
+      .catch(() => setSalesError("Sales summary could not be loaded."));
   }, [pathname]);
   const dayStart = now - 86_400_000;
   const weekStart = now - 7 * 86_400_000;
@@ -78,6 +82,7 @@ export default function ElevenReportsPage() {
     <OwnerShell title="Reports">
       <p className="mb-4 text-xs text-zinc-400">Summaries from store deliveries, handovers, waste, closes, bills, and zone photos.</p>
       {error && <p className="text-sm text-red-300">{error}</p>}
+      {salesError && <p className="text-sm text-red-300">{salesError}</p>}
       {!data && !error && <p className="text-sm text-zinc-400">Loading…</p>}
       {sales && (
         <section className="owner-glass-panel mb-4 rounded-2xl p-4">

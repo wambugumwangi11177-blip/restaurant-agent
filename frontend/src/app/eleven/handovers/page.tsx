@@ -18,17 +18,34 @@ type Handover = {
 };
 
 export default function HandoverTimelinePage() {
-  const [rows, setRows] = useState<Handover[]>([]);
+  const [rows, setRows] = useState<Handover[] | null>(null);
+  const [total, setTotal] = useState<number | null>(null);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    api.get("/api/v1/eleven/outcomes/handovers").then((r) => setRows(r.data.handovers ?? [])).catch(() => undefined);
+    api
+      .get("/api/v1/eleven/outcomes/handovers", { timeout: 40_000 })
+      .then((r) => {
+        setRows(r.data.handovers ?? []);
+        setTotal(typeof r.data.total === "number" ? r.data.total : null);
+        setError("");
+      })
+      .catch(() => {
+        setRows(null);
+        setError("Handovers could not be loaded.");
+      });
   }, []);
 
   return (
     <OwnerShell title="Handovers">
       <p className="mb-3 text-xs text-zinc-400">Store to kitchen with photo — opening and closing each shift.</p>
+      {error && <p className="mb-2 text-sm text-red-300">{error}</p>}
+      {rows === null && !error && <p className="text-sm text-zinc-400">Loading…</p>}
+      {rows && total != null && total > rows.length && (
+        <p className="mb-2 text-xs text-zinc-400">Showing {rows.length} of {total}.</p>
+      )}
       <ul className="space-y-3">
-        {rows.map((h) => (
+        {(rows ?? []).map((h) => (
           <li key={h.id} className="owner-glass-panel rounded-2xl p-4 text-sm">
             <p className="font-medium">
               {h.person_name} → {h.chef_name || "kitchen"}
@@ -41,7 +58,7 @@ export default function HandoverTimelinePage() {
             {h.has_photo && h.photo_path && <AuthPhotoThumb path={h.photo_path} large />}
           </li>
         ))}
-        {rows.length === 0 && (
+        {rows && rows.length === 0 && (
           <li className="owner-glass-panel rounded-2xl p-4 text-sm text-zinc-300">
             No handovers yet. They show here after Jack hands stock to the kitchen with a photo.
           </li>

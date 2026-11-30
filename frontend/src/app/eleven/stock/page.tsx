@@ -22,7 +22,7 @@ export default function ElevenStockPage() {
     status: string;
     unit?: string;
   };
-  const { data: levels } = useOwnerGet<{ rows?: Row[]; has_data?: boolean; empty?: string }>("/api/v1/eleven/stock/levels", []);
+  const { data: levels, error: levelsError, loading: levelsLoading } = useOwnerGet<{ rows?: Row[]; has_data?: boolean; empty?: string }>("/api/v1/eleven/stock/levels", []);
   const { data: reorder } = useOwnerGet<{ rows?: { id: number; item: string; kes: number }[]; has_data?: boolean; empty?: string }>(
     "/api/v1/eleven/stock/reorder",
     [],
@@ -41,7 +41,7 @@ export default function ElevenStockPage() {
     "/api/v1/eleven/stock/use-trend",
     [],
   );
-  const { data: waste } = useOwnerGet<{ bars?: { reason: string; kes: number }[]; has_data?: boolean; empty?: string }>(
+  const { data: waste, error: wasteError, loading: wasteLoading } = useOwnerGet<{ bars?: { reason: string; kes: number }[]; has_data?: boolean; empty?: string }>(
     "/api/v1/eleven/stock/waste",
     [],
   );
@@ -110,6 +110,8 @@ export default function ElevenStockPage() {
           why="Days left = on hand ÷ usual use per day. Par is enough until the next delivery."
           freshness="As entered · from Jack's counts"
           hasData={!!levels?.has_data}
+          loadError={levelsError || undefined}
+          pending={levelsLoading}
           emptyHint={levels?.empty ?? "Starts when Jack counts stock."}
         >
           <ul className="max-h-44 space-y-1.5 overflow-y-auto text-xs">
@@ -215,6 +217,8 @@ export default function ElevenStockPage() {
           why="Waste pushes up your ingredient share of sales."
           freshness="As entered · from store logs"
           hasData={!!waste?.has_data}
+          loadError={wasteError || undefined}
+          pending={wasteLoading}
           emptyHint={waste?.empty ?? "Starts when waste is logged."}
         >
           <ResponsiveContainer width="100%" height={Math.min(44 + wasteBars.length * 28, 200)}>

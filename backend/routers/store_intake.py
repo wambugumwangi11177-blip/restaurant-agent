@@ -499,18 +499,30 @@ def _cost_public(row: models.RunningCost, viewer: models.User) -> dict:
 
 @router.get("/costs")
 async def list_costs(
+    limit: int = 50,
+    offset: int = 0,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.get_current_user),
 ):
     require_module(db, current_user, "running-costs")
     restaurant = get_or_create_restaurant(db, current_user)
+    from services.owner_list_queries import LIST_MAX_LIMIT
+
+    safe_limit = max(1, min(int(limit), LIST_MAX_LIMIT))
+    safe_offset = max(0, int(offset))
     rows = (
         db.query(models.RunningCost)
         .filter(models.RunningCost.restaurant_id == restaurant.id)
         .order_by(models.RunningCost.id.asc())
+        .offset(safe_offset)
+        .limit(safe_limit)
         .all()
     )
-    payload = {"costs": [_cost_public(row, current_user) for row in rows]}
+    payload = {
+        "costs": [_cost_public(row, current_user) for row in rows],
+        "limit": safe_limit,
+        "offset": safe_offset,
+    }
     if _sees_cost_amounts(current_user):
         payload["total_cents"] = sum(row.amount_cents for row in rows if row.status == "approved")
     return payload
@@ -909,6 +921,9 @@ async def mark_cost_paid(
         entity_id=row.id,
         detail={"mpesa_code": bool(cleaned), "has_receipt": bool(pay_key)},
     )
+    from services.approval_workflow import resolve_reminder
+
+    resolve_reminder(db, restaurant.id, "bill_due", row.id)
     db.commit()
     body = _cost_public(row, current_user)
     body["message"] = "Marked paid."

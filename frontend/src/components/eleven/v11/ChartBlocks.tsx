@@ -32,7 +32,15 @@ function weekVerdict(change: number | null, unit: string): Verdict {
   return { tone: "neutral", text: `About level with ${unit}.` };
 }
 
-export function SalesLineBlock({ data }: { data: { points?: { day: string; revenue_kes: number }[]; has_sales?: boolean; empty?: string } | null }) {
+export function SalesLineBlock({
+  data,
+  loadError,
+  pending,
+}: {
+  data: { points?: { day: string; revenue_kes: number }[]; has_sales?: boolean; empty?: string } | null;
+  loadError?: string;
+  pending?: boolean;
+}) {
   const pts = data?.points ?? [];
   const has = !!data?.has_sales && pts.length > 0;
   const total = pts.reduce((a, p) => a + p.revenue_kes, 0);
@@ -53,6 +61,8 @@ export function SalesLineBlock({ data }: { data: { points?: { day: string; reven
       freshness="Live · from your till"
       detailHref={has ? "/eleven/money/sales" : undefined}
       hasData={has}
+      loadError={loadError}
+      pending={pending}
       emptyHint={data?.empty ?? "No sales recorded yet."}
     >
       <ResponsiveContainer width="100%" height={180}>

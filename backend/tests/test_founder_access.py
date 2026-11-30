@@ -19,6 +19,42 @@ def _founder(db, tenant, email="founder@leviii.ai"):
     return user
 
 
+def test_founder_team_activity_shows_imported_ops(client, db_session):
+    tenant, owner, restaurant = _tenant(db_session, "Aviary", "owner-ops@aviary.leviii")
+    founder = _founder(db_session, tenant, "founder-ops@leviii.ai")
+    db_session.add(
+        models.KitchenHandover(
+            restaurant_id=restaurant.id,
+            created_by_user_id=owner.id,
+            chef_id=None,
+            photo_storage_key="import/no-photo",
+            created_at=__import__("datetime").datetime(2026, 11, 28, 12, 0),
+            record_source="import",
+            import_issued_by="Jack",
+        )
+    )
+    db_session.add(
+        models.RestaurantExpense(
+            restaurant_id=restaurant.id,
+            user_id=owner.id,
+            business_date=__import__("datetime").date(2026, 11, 27),
+            label="Rent",
+            amount_cents=500_000,
+            category="fixed",
+            created_at=__import__("datetime").datetime(2026, 11, 27, 9, 0),
+        )
+    )
+    db_session.commit()
+    res = client.get(
+        f"/api/v1/founder/restaurants/{restaurant.id}/team-activity",
+        headers=_auth(_token(founder)),
+    )
+    assert res.status_code == 200, res.text
+    labels = {e["label"] for e in res.json()["events"]}
+    assert "Kitchen handover" in labels
+    assert "Expense" in labels
+
+
 def test_founder_lists_all_restaurants(client, db_session):
     t1, _, r1 = _tenant(db_session, "Eleven", "owner-a@eleven.leviii")
     t2 = models.Tenant(name="OtherCo")

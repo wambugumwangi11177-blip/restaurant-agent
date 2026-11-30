@@ -31,6 +31,7 @@ export default function ExplainedCard({
   detailHref,
   hasData,
   emptyHint,
+  loadError,
   children,
 }: {
   title: string;
@@ -43,6 +44,7 @@ export default function ExplainedCard({
   detailHref?: string;
   hasData: boolean;
   emptyHint: string;
+  loadError?: string;
   children: ReactNode;
 }) {
   const tone = verdict ? TONE[verdict.tone] : null;
@@ -72,7 +74,15 @@ export default function ExplainedCard({
         </p>
       ) : null}
 
-      <div className="min-h-[120px] w-full">{hasData ? children : <ChartEmpty hint={emptyHint} />}</div>
+      <div className="min-h-[120px] w-full">
+        {hasData ? (
+          children
+        ) : loadError ? (
+          <p className="text-sm text-red-300">{loadError}</p>
+        ) : (
+          <ChartEmpty hint={emptyHint} />
+        )}
+      </div>
 
       <p className="text-xs leading-5 text-zinc-300">
         <span className="mr-1 font-semibold uppercase tracking-wide text-zinc-400">What this shows</span>

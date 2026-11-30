@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+from calendar import monthrange
 from collections import defaultdict
 from datetime import timedelta
 
@@ -30,12 +31,15 @@ router = APIRouter(prefix="/eleven/money", tags=["eleven-money-v11"])
 
 
 def _orders(db, rid, days=90):
-    since = utcnow() - timedelta(days=days)
+    from services.owner_sales_window import owner_sales_window
+
+    since, until = owner_sales_window(db, rid, days)
     return (
         db.query(models.Order)
         .filter(
             models.Order.restaurant_id == rid,
             models.Order.created_at >= since,
+            models.Order.created_at <= until,
             models.Order.is_paid.is_(True),
             models.Order.status != models.OrderStatus.CANCELLED,
         )
@@ -537,10 +541,12 @@ def sales_heatmap(db: Session = Depends(get_db), current_user=Depends(auth.get_c
 def three_month(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
     _require_owner(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
+    from ai.analysis_clock import analysis_anchor
+    from services.owner_sales_window import owner_month_buckets
+
+    anchor = analysis_anchor(db, restaurant.id)
     bars = []
-    for m in range(3):
-        start = (utcnow().replace(day=1) - timedelta(days=32 * m)).replace(day=1)
-        end = (start + timedelta(days=32)).replace(day=1)
+    for start, end, label in owner_month_buckets(db, restaurant.id, 3):
         total = (
             db.query(func.coalesce(func.sum(models.Order.total), 0))
             .filter(
@@ -548,15 +554,15 @@ def three_month(db: Session = Depends(get_db), current_user=Depends(auth.get_cur
                 models.Order.created_at >= start,
                 models.Order.created_at < end,
                 models.Order.is_paid.is_(True),
+                models.Order.status != models.OrderStatus.CANCELLED,
             )
             .scalar()
             or 0
         )
-        bars.append({"month": start.strftime("%Y-%m"), "kes": total / 100})
+        bars.append({"month": label, "kes": total / 100})
     avg = sum(b["kes"] for b in bars) / len(bars) if bars else 0
-    now = utcnow()
-    out = list(reversed(bars))
-    if out and out[-1]["month"] == now.strftime("%Y-%m"):
+    out = bars
+    if out and out[-1]["month"] == anchor.strftime("%Y-%m") and anchor.day < monthrange(anchor.year, anchor.month)[1]:
         out[-1]["partial"] = True
         out[-1]["month"] = f"{out[-1]['month']} (partial)"
     has = any(b["kes"] for b in bars) or restaurant_has_paid_sales(db, restaurant.id)

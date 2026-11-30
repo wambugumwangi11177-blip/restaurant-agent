@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
+from sqlalchemy import func as sqlfunc
 from sqlalchemy.orm import Session, joinedload
 
 import auth
@@ -26,10 +27,18 @@ router = APIRouter(prefix="/eleven/stock", tags=["eleven-stock-v11"])
 def stock_levels(db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
     _require_owner(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
-    try:
-        preds = get_inventory_predictions(db, restaurant.id).get("predictions") or []
-    except (TypeError, ValueError):
-        preds = []
+    item_count = (
+        db.query(sqlfunc.count(models.InventoryItem.id))
+        .filter(models.InventoryItem.restaurant_id == restaurant.id)
+        .scalar()
+        or 0
+    )
+    preds: list = []
+    if item_count and item_count <= 60:
+        try:
+            preds = get_inventory_predictions(db, restaurant.id).get("predictions") or []
+        except (TypeError, ValueError):
+            preds = []
     rows = []
     for p in preds[:30]:
         days = p.get("days_until_depletion")

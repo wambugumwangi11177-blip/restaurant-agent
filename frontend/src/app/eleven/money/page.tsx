@@ -36,7 +36,7 @@ export default function ElevenMoneyPage() {
     week_sales_kes?: number;
     empty?: string;
   }>("/api/v1/eleven/money/today", []);
-  const { data: series } = useOwnerGet("/api/v1/eleven/money/series/sales?days=30", []);
+  const { data: series, error: seriesError } = useOwnerGet("/api/v1/eleven/money/series/sales?days=30", []);
   const { data: forecast } = useOwnerGet("/api/v1/eleven/money/forecast", []);
   const { data: waterfall } = useOwnerGet("/api/v1/eleven/money/waterfall", []);
   const { data: where } = useOwnerGet<{ has_sales?: boolean; slices?: { name: string; kes: number }[]; empty?: string }>("/api/v1/eleven/money/where", []);
@@ -44,7 +44,13 @@ export default function ElevenMoneyPage() {
   const { data: pay } = useOwnerGet<{ has_sales?: boolean; slices?: { name: string; kes: number }[]; empty?: string }>("/api/v1/eleven/money/payments", []);
   const { data: goals } = useOwnerGet<{ has_sales?: boolean; progress_pct?: number; target_kes?: number; empty?: string }>("/api/v1/eleven/money/goals", []);
   const { data: heat } = useOwnerGet("/api/v1/eleven/money/heatmap", []);
-  const { data: month3 } = useOwnerGet<{ bars?: { month: string; kes: number; partial?: boolean }[]; has_sales?: boolean; average_kes?: number; empty?: string }>("/api/v1/eleven/money/three-month", []);
+  const {
+    data: month3,
+    error: month3Error,
+  } = useOwnerGet<{ bars?: { month: string; kes: number; partial?: boolean }[]; has_sales?: boolean; average_kes?: number; empty?: string }>(
+    "/api/v1/eleven/money/three-month",
+    [],
+  );
   const { data: bills } = useOwnerGet<{ cash_after_bills?: { day: string; after_bills_kes: number }[] }>("/api/v1/eleven/money/bills", []);
   const { data: suppliers } = useOwnerGet<{ lines?: { name: string; trend: { kes_per_unit: number }[] }[] }>("/api/v1/eleven/money/supplier-prices", []);
   const { data: dishSum } = useOwnerGet<{ quadrant?: { name?: string; x: number; y: number }[]; has_sales?: boolean }>("/api/v1/eleven/money/dishes/summary", []);
@@ -86,7 +92,7 @@ export default function ElevenMoneyPage() {
         </section>
 
         <SectionHead q="Is money coming in?" hint="Sales over time, and how this week compares." />
-        <SalesLineBlock data={series as never} />
+        <SalesLineBlock data={series as never} loadError={seriesError || undefined} />
         <WeekBarsBlock data={series as never} />
         <WeekPairedDetailBlock data={series as never} />
         <ExplainedCard
@@ -94,6 +100,7 @@ export default function ElevenMoneyPage() {
           headline={month3?.average_kes ? `About ${formatKes(month3.average_kes)} a month` : undefined}
           what="One bar per calendar month. The dashed green line is the average of the bars. A bar marked partial is a month still running."
           hasData={!!month3?.has_sales}
+          loadError={month3Error || undefined}
           emptyHint={month3?.empty ?? "Starts when the till connects."}
         >
           <ResponsiveContainer width="100%" height={160}>

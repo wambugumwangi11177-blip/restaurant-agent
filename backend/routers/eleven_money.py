@@ -55,26 +55,28 @@ def money_sales_series(
     _require_owner(current_user)
     restaurant = get_or_create_restaurant(db, current_user)
     days = max(7, min(days, 90))
-    since = utcnow() - timedelta(days=days)
-    orders = (
-        db.query(models.Order)
+    from services.owner_sales_window import owner_sales_window
+
+    since, until = owner_sales_window(db, restaurant.id, days)
+    rows = (
+        db.query(func.date(models.Order.created_at), func.coalesce(func.sum(models.Order.total), 0))
         .filter(
             models.Order.restaurant_id == restaurant.id,
             models.Order.created_at >= since,
+            models.Order.created_at <= until,
             models.Order.is_paid.is_(True),
             models.Order.status != models.OrderStatus.CANCELLED,
         )
+        .group_by(func.date(models.Order.created_at))
         .all()
     )
-    by_day: dict[str, int] = {}
-    for o in orders:
-        if o.created_at:
-            key = o.created_at.date().isoformat()
-            by_day[key] = by_day.get(key, 0) + int(o.total or 0)
+    by_day: dict[str, int] = {str(d): int(c or 0) for d, c in rows if d}
     points = [{"day": d, "revenue_kes": c / 100.0} for d, c in sorted(by_day.items())]
-    this_week = sum(c for d, c in by_day.items() if d >= (utcnow() - timedelta(days=7)).date().isoformat())
-    last_week_start = (utcnow() - timedelta(days=14)).date().isoformat()
-    last_week_end = (utcnow() - timedelta(days=7)).date().isoformat()
+    anchor_day = until.date().isoformat()
+    week_start = (until - timedelta(days=7)).date().isoformat()
+    this_week = sum(c for d, c in by_day.items() if d >= week_start and d <= anchor_day)
+    last_week_start = (until - timedelta(days=14)).date().isoformat()
+    last_week_end = week_start
     last_week = sum(c for d, c in by_day.items() if last_week_start <= d < last_week_end)
     has_history = restaurant_has_paid_sales(db, restaurant.id)
     return {

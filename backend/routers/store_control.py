@@ -1268,10 +1268,8 @@ async def list_approvals(
         enrich_approval_item,
         ensure_reminder_row,
         notify_requester_outcome,
-        process_due_reminders,
         _actor_role_for_item,
     )
-    process_due_reminders(db, restaurant.id)
     for item in pending:
         requester = item.get("requester_user_id") or item.get("user_id")
         kind_key = str(item.get("kind") or "")
@@ -1323,12 +1321,14 @@ async def list_approvals(
             "created_at": _when(row.next_due_on),
         })
     unknown = [row.label for row in costs if row.status == "unknown"]
-    orders = db.query(models.Order).filter(models.Order.restaurant_id == restaurant.id).count()
+    from services.owner_sales_data import restaurant_has_paid_sales
+
+    has_sales = restaurant_has_paid_sales(db, restaurant.id)
     approved_bills = [row.label for row in costs if row.status == "approved"]
     if overdue_bills:
         money = ", ".join(overdue_bills) + (" is overdue." if len(overdue_bills) == 1 else " are overdue.")
-    elif orders:
-        money = "The till has sales. Approved bills sit with them on Money."
+    elif has_sales:
+        money = "Sales are on file. Bills and profit sit on Money."
     elif approved_bills:
         money = "Waiting for the till. " + ", ".join(approved_bills) + " will be in the profit and loss."
     else:
@@ -1379,9 +1379,9 @@ async def list_approvals(
             {
                 "id": "money",
                 "title": "Money",
-                "figure": "Till live" if orders else None,
+                "figure": "Sales on file" if has_sales else None,
                 "sentence": money,
-                "quiet": not orders and not overdue_bills,
+                "quiet": not has_sales and not overdue_bills,
                 "overdue": bool(overdue_bills),
             },
         ],
@@ -1389,7 +1389,7 @@ async def list_approvals(
         "recipes_missing": missing_recipes,
         "approved_bills": approved_bills,
         "overdue_bills": overdue_bills,
-        "till_live": orders > 0,
+        "till_live": has_sales,
     }
 
 

@@ -1,5 +1,6 @@
 "use client";
 
+import HistoricalReport from "@/components/eleven/HistoricalReport";
 import OwnerShell from "@/components/eleven/OwnerShell";
 import ExplainedCard, { type Verdict } from "@/components/eleven/charts/ExplainedCard";
 import { ShareStackedBlock } from "@/components/eleven/v11/ChartBlocks";
@@ -73,6 +74,7 @@ export default function DishesMoneyPage() {
 
   return (
     <OwnerShell title="Dishes">
+      <HistoricalReport focus="daily_items" />
       <div className="owner-premium-stack">
         <ExplainedCard
           title="Menu map"
@@ -80,7 +82,7 @@ export default function DishesMoneyPage() {
           verdict={data?.has_sales ? mapVerdict : undefined}
           what="Four groups from menu engineering, then each dish on the chart. Further right sells more; higher keeps more per plate."
           why="Popularity is share of plates sold. Profit is price minus recipe cost."
-          freshness="Live · from your till and recipes"
+          freshness="Recorded sales and recipe costs"
           hasData={!!data?.has_sales}
           emptyHint={data?.empty ?? "Starts when dishes sell."}
         >
@@ -104,14 +106,14 @@ export default function DishesMoneyPage() {
         </ExplainedCard>
 
         <ExplainedCard
-          title="Plate profit"
-          headline={topProfit ? `${topProfit.name} leaves ${formatKes(topProfit.kes)} on each plate` : undefined}
+          title="Ingredient contribution per serving"
+          headline={topProfit ? `${topProfit.name} leaves ${formatKes(topProfit.kes)} per serving before overhead` : undefined}
           verdict={
             topProfit && topProfit.kes < 50
               ? { tone: "watch", text: "Your top seller's plate profit is very thin." }
               : { tone: "neutral", text: "Ranked by contribution margin in the window." }
           }
-          what="Menu price minus the recipe's ingredient cost — ranked bars."
+          what="Menu price minus the recipe's ingredient cost — per serving."
           why="Does not include wages or running costs."
           freshness="As entered · from recipes and sales"
           hasData={(plateProfit.length ?? 0) > 0}
@@ -134,7 +136,7 @@ export default function DishesMoneyPage() {
           title="Best sellers"
           headline={topSell ? `${topSell.name} leads, ${topSell.plates} plates` : undefined}
           verdict={{ tone: "neutral", text: "Paid tickets in the menu window." }}
-          what="Plates sold — ranked bars. Slow movers sit at the bottom of the list."
+          what="Plates sold — per serving. Slow movers sit at the bottom of the list."
           why="The tail is dishes that rarely sold."
           freshness="Live · from your till"
           hasData={(bestsellers.length ?? 0) > 0}

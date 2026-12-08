@@ -33,8 +33,9 @@ def _po_public(db: Session, row: models.PurchaseOrder, user: models.User | None 
     item = db.query(models.InventoryItem).filter(models.InventoryItem.id == row.inventory_item_id).first()
     supplier = db.query(models.Supplier).filter(models.Supplier.id == row.supplier_id).first()
     phone = (supplier.contact_phone if supplier else "") or ""
+    restaurant_name = db.query(models.Restaurant.name).filter_by(id=row.restaurant_id).scalar() or "the restaurant"
     msg = (
-        f"Order from Eleven: {row.quantity_ordered:g} {row.unit} {item.item_name if item else 'stock'}. "
+        f"Order from {restaurant_name}: {row.quantity_ordered:g} {row.unit} {item.item_name if item else 'stock'}. "
         "Please confirm delivery date."
     )
     wa = ""

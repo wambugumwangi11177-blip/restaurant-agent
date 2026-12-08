@@ -59,6 +59,12 @@ export default function QuestionsPage() {
     }
   }
 
+  if (setup?.owner_history_review && step?.state === "locked") {
+    return <section className="owner-glass-panel space-y-3 rounded-3xl p-4"><h2>Store setup questions</h2>
+      <p>Review the questions and recorded answers. Complete account setup before submitting answers.</p>
+      {questions.map(q=><p key={q.id}>{q.prompt} · {setup.answers?.find(a=>a.question_id===q.id)?.label ?? "No answer recorded"}</p>)}
+      <Link href="/store/account" className="underline">Open account</Link></section>;
+  }
   if (setup && step?.state === "locked") {
     return (
       <section className="owner-glass-panel rounded-3xl p-4">

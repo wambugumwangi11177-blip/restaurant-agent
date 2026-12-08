@@ -29,12 +29,17 @@ export default function DecisionPage() {
   const kind = String(params.kind);
   const id = String(params.id);
   const [data, setData] = useState<DecisionPayload | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reviseText, setReviseText] = useState("");
   const isInsight = kind === "insight";
 
   const load = useCallback(() => {
-    api.get(`/api/v1/eleven/decisions/${kind}/${id}`).then((r) => setData(r.data));
+    setLoadError("");
+    setData(null);
+    api.get(`/api/v1/eleven/decisions/${kind}/${id}`).then(r => setData(r.data)).catch(() => {
+      setLoadError("This decision is unavailable in the current restaurant feed.");
+    });
   }, [kind, id]);
 
   useEffect(() => {
@@ -76,7 +81,9 @@ export default function DecisionPage() {
           what="What we saw, the numbers, and a photo when one was taken."
           freshness={data?.freshness ?? "Live · from your records"}
           hasData={!!data?.headline}
-          emptyHint="Loading decision…"
+          loadError={loadError || undefined}
+          pending={!data && !loadError}
+          emptyHint="No decision details recorded."
         >
           <div className="space-y-4">
             {data?.what_we_saw && data.what_we_saw.length > 0 && (

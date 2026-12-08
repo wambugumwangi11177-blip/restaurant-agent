@@ -3,11 +3,12 @@
 import { useEffect, useState } from "react";
 import api from "@/lib/api";
 
-type Line = { id: number; item_name: string; quantity: number; unit: string };
+type Line = { id: number; item_name: string; quantity: number; unit: string; source_line?: string; buy_quantity?: number; buy_unit?: string; buy_price_kes?: number; invoice_value_kes?: number };
 type Photo = { id: number; kind: string };
 type Delivery = {
   id: number;
   supplier: string | null;
+  grn_reference?: string; invoice_reference?: string;
   lines: Line[];
   photos: Photo[];
   ai_label?: string;
@@ -70,6 +71,7 @@ export default function DeliveryPriceConfirm() {
           {rows.map((delivery) => (
             <li key={delivery.id} className="owner-glass-panel space-y-3 rounded-3xl p-4 text-sm">
               <p className="font-semibold">{delivery.supplier}</p>
+              <p className="text-xs text-zinc-400">{[delivery.grn_reference, delivery.invoice_reference].filter(Boolean).join(" · ")}</p>
               <p className="text-xs uppercase tracking-wide text-zinc-400">
                 {delivery.ai_label || "AI"}
                 {delivery.ai_note ? ` · ${delivery.ai_note}` : ""}
@@ -83,9 +85,11 @@ export default function DeliveryPriceConfirm() {
               {delivery.lines.map((line) => (
                 <label key={line.id} className="block">
                   {line.quantity} {line.unit} {line.item_name}
+                  {line.buy_quantity != null && <span className="block text-xs text-zinc-400">Received {line.buy_quantity} {line.buy_unit} · {line.source_line}</span>}
+                  {line.buy_price_kes != null && <span className="block text-xs">Invoice {line.buy_price_kes.toFixed(2)} KES/{line.buy_unit} · line {line.invoice_value_kes?.toFixed(2) ?? "unrecorded"} KES</span>}
                   <input
                     inputMode="decimal"
-                    placeholder="Price per unit, KES"
+                    placeholder={`Confirm KES per ${line.unit} in store`}
                     value={prices[line.id] ?? ""}
                     onChange={(event) => setPrices((current) => ({ ...current, [line.id]: event.target.value }))}
                     className="leviii-input mt-1 min-h-11 w-full rounded-2xl px-3"

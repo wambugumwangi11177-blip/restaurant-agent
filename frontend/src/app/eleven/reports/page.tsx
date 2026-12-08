@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { usePathname } from "next/navigation";
 import api from "@/lib/api";
+import HistoricalReport from "@/components/eleven/HistoricalReport";
 import OwnerShell from "@/components/eleven/OwnerShell";
 import { dayLabel, useOwnerFeed, type FeedEvent } from "@/components/eleven/OwnerFeed";
 
@@ -79,7 +80,7 @@ export default function ElevenReportsPage() {
   }, [data, zone]);
 
   return (
-    <OwnerShell title="Reports">
+    <OwnerShell title="Reports"><HistoricalReport />
       <p className="mb-4 text-xs text-zinc-400">Summaries from store deliveries, handovers, waste, closes, bills, and zone photos.</p>
       {error && <p className="text-sm text-red-300">{error}</p>}
       {salesError && <p className="text-sm text-red-300">{salesError}</p>}

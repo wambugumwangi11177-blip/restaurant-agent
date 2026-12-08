@@ -42,7 +42,12 @@ def test_rules_emit_custody_wording(db_session):
         assert "fraud" not in (r.get("headline") or "").lower()
 
 
-def test_money_pnl_includes_bills(client, db_session):
+def test_money_pnl_includes_bills(client, db_session, monkeypatch):
+    from datetime import datetime
+    # The 30-day window ends at noon on April 10. This rent became active
+    # on April 10, so exactly one day out of April's 30 days belongs in it.
+    fixed = datetime(2026, 4, 10, 12)
+    monkeypatch.setattr("routers.eleven_money.utcnow", lambda: fixed)
     owner, restaurant, _ = seed_owner(db_session, tenant_name="Eleven")
     from auth import create_access_token
     from tests.test_storekeeper_foundation import _auth
@@ -56,11 +61,11 @@ def test_money_pnl_includes_bills(client, db_session):
             label="Rent",
             amount_cents=5000000,
             status="approved",
-            approved_at=__import__("time_utils", fromlist=["utcnow"]).utcnow(),
+            approved_at=fixed,
         )
     )
     db_session.commit()
     token = create_access_token({"sub": owner.email, "ver": owner.token_version or 0})
     r = client.get("/api/v1/eleven/money/pnl", headers=_auth(token))
     assert r.status_code == 200
-    assert r.json().get("bills_cents", 0) >= 5000000
+    assert r.json()["bills_cents"] == 5_000_000 * 10 // 30 - 5_000_000 * 9 // 30

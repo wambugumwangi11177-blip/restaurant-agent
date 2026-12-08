@@ -52,7 +52,7 @@ export default function StoreAccountPage() {
       <section className="owner-glass-panel rounded-3xl p-4">
         <AccountDiagram />
         <p className="text-sm leading-6 text-zinc-300">
-          Replace the password you were given, then choose a 4-digit PIN only you know. The PIN uses the same lockout as the shared tablet.
+          {done ? "Your account is set up. You can update your device PIN here." : "Replace the password you were given, then choose your own 4-digit PIN."}
         </p>
       </section>
       {done ? (

@@ -14,7 +14,6 @@ from sqlalchemy import extract, func
 from sqlalchemy.orm import Session
 
 import models
-from ai.analysis_clock import analysis_anchor
 from ai.revenue_forecaster import _classify_period, _compute_trends, _forecast_next_7
 from routers.deps import get_or_create_restaurant
 from routers.eleven_owner import _require_owner
@@ -43,7 +42,8 @@ class MoneyContext:
         self.db = db
         self.user = user
         self.restaurant = get_or_create_restaurant(db, user)
-        self.anchor = analysis_anchor(db, self.restaurant.id)
+        from services.owner_sales_window import latest_paid_sale
+        self.anchor = latest_paid_sale(db, self.restaurant.id)
         self.prefs = read_prefs(self.restaurant)
         self.since = self.anchor - timedelta(days=_WINDOW_DAYS)
         self.rows = self._load_rows()
@@ -86,7 +86,7 @@ class MoneyContext:
         return sales_empty_hint(self.has_sales)
 
     def _in_days(self, days: int):
-        start = (self.anchor - timedelta(days=days)).date()
+        start = (self.anchor - timedelta(days=days-1)).date()
         end = self.anchor.date()
         for day, hour, method, order_type, cents, tickets in self.rows:
             current = _as_date(day)
@@ -140,7 +140,7 @@ class MoneyContext:
                     models.Order.is_paid.is_(True),
                     models.Order.status != models.OrderStatus.CANCELLED,
                     models.Order.created_at >= start,
-                    models.Order.created_at < self.anchor,
+                    models.Order.created_at <= self.anchor,
                 )
                 .group_by(models.OrderItem.menu_item_id, func.date(models.Order.created_at))
                 .all()
@@ -168,9 +168,9 @@ class MoneyContext:
     def pnl(self):
         if self._pnl is not None:
             return self._pnl
-        since = self.anchor - timedelta(days=30)
+        since = (self.anchor - timedelta(days=29)).replace(hour=0, minute=0, second=0, microsecond=0)
         revenue = sum(bucket["cents"] for bucket in self.daily(30).values())
-        food = self.food_cents_between(since, self.anchor)
+        food = self.food_cents_between(since, self.anchor + timedelta(days=1))
         expense_cents = 0
         for business_date, cents in self.expense_rows():
             if business_date is None:
@@ -184,6 +184,7 @@ class MoneyContext:
             .filter(
                 models.LaborShift.restaurant_id == self.restaurant.id,
                 models.LaborShift.shift_date >= since.date(),
+                models.LaborShift.shift_date <= self.anchor.date(),
             )
             .scalar()
             or 0
@@ -217,7 +218,8 @@ def today_chart(ctx: MoneyContext) -> dict:
         break_even = "before_close"
     else:
         break_even = None
-    payload["break_even"] = break_even
+    payload["daily_target_status"] = break_even
+    payload["break_even"] = None
     payload["empty"] = sales_empty_hint(ctx.has_sales)
     return payload
 
@@ -230,14 +232,17 @@ def series_chart(ctx: MoneyContext, days: int = 30) -> dict:
         for day, bucket in sorted(by_day.items())
     ]
     anchor_day = ctx.anchor.date().isoformat()
-    week_start = (ctx.anchor - timedelta(days=7)).date().isoformat()
-    last_week_start = (ctx.anchor - timedelta(days=14)).date().isoformat()
+    week_start = (ctx.anchor - timedelta(days=6)).date().isoformat()
+    last_week_start = (ctx.anchor - timedelta(days=13)).date().isoformat()
     this_week = sum(bucket["cents"] for day, bucket in by_day.items() if week_start <= day.isoformat() <= anchor_day)
     last_week = sum(
         bucket["cents"] for day, bucket in by_day.items() if last_week_start <= day.isoformat() < week_start
     )
     return {
         "days": days,
+        "through": anchor_day,
+        "week_start": week_start,
+        "prior_week_start": last_week_start,
         "points": points,
         "has_sales": bool(points) or ctx.has_sales,
         "this_week_kes": this_week / 100.0,
@@ -513,10 +518,21 @@ def bills_chart(ctx: MoneyContext) -> dict:
             lowest_day = day
             if bills > 0:
                 lowest_bill = bill_labels.get(day)
-    has = bool(rows) or expense_count > 0
+            else:
+                lowest_bill = None
+    invoices = (ctx.db.query(models.DeliveryReceipt).filter(
+        models.DeliveryReceipt.restaurant_id == ctx.restaurant.id,
+        models.DeliveryReceipt.invoice_reference.isnot(None)).order_by(models.DeliveryReceipt.invoice_due_on).all())
+    balances = [r.invoice_open_cents for r in invoices if r.invoice_open_cents is not None]
+    has = bool(rows) or expense_count > 0 or bool(invoices)
     return {
         "has_sales": has,
         "expense_count": expense_count,
+        "invoice_summary": {"count": len(invoices), "open_count": sum(v > 0 for v in balances),
+                            "zero_balance_count": sum(v == 0 for v in balances),
+                            "unknown_count": len(invoices)-len(balances), "known_open_kes": sum(balances)/100},
+        "open_invoices": [{"reference": r.invoice_reference, "due": r.invoice_due_on,
+                           "kes": r.invoice_open_cents/100} for r in invoices if (r.invoice_open_cents or 0) > 0],
         "paid": paid,
         "due": due,
         "unknown": unknown,
@@ -599,7 +615,7 @@ def dishes_chart(ctx: MoneyContext) -> dict:
         }
         for row in sold[:24]
     ]
-    plate_profit = sorted(sold, key=lambda row: int(row.get("contribution") or 0), reverse=True)[:8]
+    plate_profit = sorted(sold, key=lambda row: int(row.get("margin") or 0), reverse=True)[:8]
     bestsellers = sorted(sold, key=lambda row: int(row.get("qty_sold") or 0), reverse=True)[:8]
     channels: dict[str, int] = defaultdict(int)
     for _day, _hour, _method, order_type, cents, _tickets in ctx._in_days(30):
@@ -615,7 +631,7 @@ def dishes_chart(ctx: MoneyContext) -> dict:
     for key, label in group_labels.items():
         names = [row["name"] for row in sold if row.get("classification") == key]
         if names:
-            menu_groups.append({"id": key, "label": label, "dishes": names[:12]})
+            menu_groups.append({"id": key, "key": key, "label": label, "count": len(names), "dishes": names[:12]})
     suggestions = [
         {"title": f"{rec.get('action')}: {rec.get('item')}", "detail": rec.get("reason") or rec.get("impact") or ""}
         for rec in (eng.get("recommendations") or [])[:5]
@@ -624,11 +640,12 @@ def dishes_chart(ctx: MoneyContext) -> dict:
     return {
         "has_sales": True,
         "dish_count": len(sold),
+        "through": ctx.anchor.date().isoformat(),
         "stars_count": sum(1 for row in sold if row.get("classification") == "Star"),
         "workhorses_count": sum(1 for row in sold if row.get("classification") == "Plowhorse"),
         "menu_groups": menu_groups,
         "quadrant": quad,
-        "plate_profit": [{"name": row["name"], "kes": int(row.get("contribution") or 0) / 100} for row in plate_profit],
+        "plate_profit": [{"name": row["name"], "kes": int(row.get("margin") or 0) / 100, "period_kes": int(row.get("contribution") or 0) / 100} for row in plate_profit],
         "bestsellers": [{"name": row["name"], "plates": int(row.get("qty_sold") or 0)} for row in bestsellers],
         "pareto": pareto,
         "suggestions": suggestions,

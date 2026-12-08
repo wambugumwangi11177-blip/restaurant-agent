@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { androidReleaseForRequest } from "@/app/api/app/version/route";
+import { androidReleaseForRequest } from "@/lib/androidRelease";
 import release from "@/lib/leviii-store-version.json";
 
 const PROD =

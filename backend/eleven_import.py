@@ -258,21 +258,21 @@ def _mark(db: Session, restaurant_id: int, sheet: str, natural_key: str) -> None
 def _find_item(db: Session, restaurant_id: int, name: str):
     return db.query(models.InventoryItem).filter(
         models.InventoryItem.restaurant_id == restaurant_id,
-        func.lower(models.InventoryItem.item_name) == name.lower(),
+        func.lower(models.InventoryItem.item_name) == func.lower(name),
     ).first()
 
 
 def _find_supplier(db: Session, restaurant_id: int, name: str):
     return db.query(models.Supplier).filter(
         models.Supplier.restaurant_id == restaurant_id,
-        func.lower(models.Supplier.name) == name.lower(),
+        func.lower(models.Supplier.name) == func.lower(name),
     ).first()
 
 
 def _find_dish(db: Session, restaurant_id: int, name: str):
     return db.query(models.MenuItem).filter(
         models.MenuItem.restaurant_id == restaurant_id,
-        func.lower(models.MenuItem.name) == name.lower(),
+        func.lower(models.MenuItem.name) == func.lower(name),
     ).first()
 
 

@@ -79,7 +79,7 @@ export default function ElevenImportPage() {
       <SectionLabel>Workbook</SectionLabel>
       <GlassCard>
         <p className="text-sm leading-6 text-zinc-300">
-          Items, suppliers, recipes, and an opening count go into this Eleven restaurant. The cost column stays on this screen. The storekeeper does not see this page.
+          Items, suppliers, recipes, and an opening count go into the restaurant shown in your owner header. The cost column stays on this screen. The storekeeper does not see this page.
         </p>
         <button type="button" onClick={downloadTemplate} className="mt-4 min-h-11 rounded-full border border-white/30 px-4 text-sm font-semibold">
           Download template

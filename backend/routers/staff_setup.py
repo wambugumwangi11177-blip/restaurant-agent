@@ -270,6 +270,12 @@ async def get_setup(
     # makes the login, or when this person finishes a step.
     payload = _step_state(progress, current_user, has_stock_items=_has_stock_items(db, restaurant.id))
     payload["restaurant_id"] = restaurant.id
+    payload["owner_history_review"] = (
+        current_user.role in (models.Role.ADMIN, models.Role.SUPERADMIN)
+        and current_user.staff_role == models.StaffRole.OWNER
+        and db.query(models.HistoricalReportSource.restaurant_id).filter_by(
+            restaurant_id=restaurant.id, source="day_totals").first() is not None
+    )
     answers = latest_answers(db, current_user.id)
     payload["unlocked_modules"] = sorted(unlocked_modules(db, current_user) - {"*"}) if current_user.role not in (models.Role.ADMIN, models.Role.SUPERADMIN) else sorted({
         answer.get("unlocks")

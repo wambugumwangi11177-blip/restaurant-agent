@@ -1025,7 +1025,11 @@ async def list_approvals(
         item["user_id"] = row.user_id
         item["requester_user_id"] = row.user_id
         item["kind"] = "waste"
-        item["headline"] = f"{item['person_name']} wrote off {row.quantity:g} {row.unit} of {row.item_name}."
+        item["headline"] = (
+            f"Imported waste record: {row.quantity:g} {row.unit} of {row.item_name}."
+            if item.get("record_source") == "import" else
+            f"{item['person_name']} wrote off {row.quantity:g} {row.unit} of {row.item_name}."
+        )
         item["emphasis"] = f"{row.quantity:g} {row.unit}"
         item["action"] = _action_label(item)
         events.append(item)
@@ -1351,7 +1355,8 @@ async def list_approvals(
     if spoilage:
         latest_waste = next(item for item in events if item["kind"] == "waste" and item["id"] == spoilage[0].id)
         waste_figure = latest_waste.get("emphasis")
-        waste_line = f"{latest_waste['person_name']} wrote off {spoilage[0].item_name}."
+        waste_line = (f"Imported waste record for {spoilage[0].item_name}." if latest_waste.get("record_source") == "import"
+                      else f"{latest_waste['person_name']} wrote off {spoilage[0].item_name}.")
         waste_quiet = False
     count = len(pending)
     attention = _count_needs(count)

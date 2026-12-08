@@ -1,23 +1,26 @@
 import type { Metadata, Viewport } from "next";
-import { Outfit, DM_Sans, Space_Grotesk } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import "@/styles/owner-glass.css";
 import { Providers } from "./providers";
 
-const outfit = Outfit({
+const outfit = localFont({
+  src: "./fonts/outfit.woff2",
+  weight: "100 900",
   variable: "--font-outfit",
-  subsets: ["latin"],
 });
 
 // Vibanda sketch fonts: DM Sans body, Space Grotesk display (font-display).
-const dmSans = DM_Sans({
+const dmSans = localFont({
+  src: "./fonts/dm-sans.woff2",
+  weight: "100 1000",
   variable: "--font-dm-sans",
-  subsets: ["latin"],
 });
 
-const spaceGrotesk = Space_Grotesk({
+const spaceGrotesk = localFont({
+  src: "./fonts/space-grotesk.woff2",
+  weight: "300 700",
   variable: "--font-space-grotesk",
-  subsets: ["latin"],
 });
 
 export const metadata: Metadata = {

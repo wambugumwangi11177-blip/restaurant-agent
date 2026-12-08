@@ -65,7 +65,7 @@ async def build_decision_detail(
         "id": item_id,
         "kind": kind,
         "headline": owner_facing_text(match.get("headline") or match.get("approval_card_title") or ""),
-        "freshness": "Live · from your records",
+        "freshness": "Imported operating record" if match.get("record_source") == "import" else "From your restaurant records",
         "can_act": bool(
             match.get("status") == "needs_approval"
             and (

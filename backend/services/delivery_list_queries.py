@@ -72,6 +72,7 @@ def delivery_public_payloads(
             "supplier": supplier.name if supplier else None,
             "received_at": receipt.received_at.isoformat() if receipt.received_at else None,
             "status": receipt.status,
+            "grn_reference": receipt.grn_reference,
             "invoice_reference": receipt.invoice_reference,
             "invoice_due_on": receipt.invoice_due_on.isoformat() if receipt.invoice_due_on else None,
             "invoice_paid_at": (
@@ -82,6 +83,9 @@ def delivery_public_payloads(
                     "id": line.id,
                     "item_id": line.inventory_item_id,
                     "item_name": line.item_name,
+                    "source_line": line.source_line,
+                    "buy_quantity": line.buy_quantity,
+                    "buy_unit": line.buy_unit,
                     "quantity": line.quantity,
                     "unit": line.unit,
                 }
@@ -97,6 +101,9 @@ def delivery_public_payloads(
                 result = {}
         status = check.status if check else "pending"
         if can_see_prices(viewer):
+            for entry, line in zip(payload["lines"], lines):
+                entry["buy_price_kes"] = line.buy_price_cents / 100 if line.buy_price_cents is not None else None
+                entry["invoice_value_kes"] = line.invoice_value_cents / 100 if line.invoice_value_cents is not None else None
             payload["ai"] = status
             payload["ai_label"] = "AI"
             if status == "unavailable":

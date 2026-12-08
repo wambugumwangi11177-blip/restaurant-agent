@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -101,6 +101,12 @@ def home_bootstrap(
     today["has_sales_history"] = restaurant_has_paid_sales(db, restaurant.id)
     if not today.get("has_sales") and today["has_sales_history"]:
         today["empty_sales"] = "No sales yet today — your imported history is on Money."
+    first, last, count, cents = db.query(func.min(models.Order.created_at), func.max(models.Order.created_at),
+        func.count(models.Order.id), func.sum(models.Order.total)).filter(models.Order.restaurant_id == restaurant.id,
+        models.Order.is_paid.is_(True), models.Order.status != models.OrderStatus.CANCELLED).one()
+    if last:
+        from services.prep_suggest import local_day
+        today["history"] = {"first": local_day(first), "last": local_day(last), "tickets": count, "kes": cents/100}
     start = eat_day_start(utcnow())
     handovers = (
         db.query(func.count(models.KitchenHandover.id))
@@ -222,3 +228,31 @@ def home_setup(
         ],
         "all_done": jack_done and till_connected and staff >= 2,
     }
+def _history_restaurant(db, user):
+    from restaurant_scope import get_restaurant_or_none
+    if user.is_founder:
+        raise HTTPException(403, "Founder accounts use the founder console.")
+    restaurant = get_restaurant_or_none(db, user)
+    if restaurant is None:
+        raise HTTPException(404, "Restaurant unavailable.")
+    return restaurant
+
+
+@router.get("/history")
+def historical_report(period: str | None = Query(None, pattern=r"^\d{4}-\d{2}(-\d{2})?$"),
+                      db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
+    from services.history_report import report
+    _require_owner(current_user)
+    return report(db, _history_restaurant(db, current_user), period)
+
+
+@router.get("/history/records")
+def historical_records(source: str, period: str = Query(pattern=r"^\d{4}-\d{2}(-\d{2})?$"),
+                       offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100),
+                       search: str = Query("", max_length=100),
+                       db: Session = Depends(get_db), current_user=Depends(auth.get_current_user)):
+    from services.history_report import SOURCES, details
+    _require_owner(current_user)
+    if source not in SOURCES:
+        raise HTTPException(404, "Unknown report source.")
+    return details(db, _history_restaurant(db, current_user).id, period, source, offset, limit, search)

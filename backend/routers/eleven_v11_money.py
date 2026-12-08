@@ -106,8 +106,13 @@ def monthly_pnl(period: str, db: Session = Depends(get_db), current_user=Depends
     restaurant = get_or_create_restaurant(db, current_user)
     if len(period) != 7 or period[4] != "-":
         raise HTTPException(status_code=422, detail="period YYYY-MM")
-    y, m = int(period[:4]), int(period[5:])
-    start = utcnow().replace(year=y, month=m, day=1, hour=0, minute=0, second=0, microsecond=0)
+    try:
+        y, m = int(period[:4]), int(period[5:])
+        start = utcnow().replace(year=y, month=m, day=1, hour=0, minute=0, second=0, microsecond=0)
+        if y >= 9999:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(status_code=422, detail="period YYYY-MM")
     if m == 12:
         end = start.replace(year=y + 1, month=1)
     else:
@@ -153,20 +158,22 @@ def monthly_pnl(period: str, db: Session = Depends(get_db), current_user=Depends
     ]
     ledger = read_month_ledger(restaurant, period)
     locked = bool(ledger and ledger.get("locked_at"))
-    summary = (
-        ledger.get("summary")
-        if ledger
-        else (f"Net {net/100:,.0f} KES on sales {revenue/100:,.0f} KES this month." if revenue else None)
-    )
-    return {
-        "period": period,
-        "has_sales": revenue > 0 or restaurant_has_paid_sales(db, restaurant.id),
-        "lines": lines,
-        "locked": locked,
-        "vs_target_pct": round(100 * revenue / target, 1) if target and revenue else None,
-        "summary": summary,
-        "empty": sales_empty_hint(restaurant_has_paid_sales(db, restaurant.id)),
-    }
+    if locked and ledger.get("lines"):
+        saved = ledger["lines"]
+        return {"period": period, "has_sales": any(l["line"] == "Sales" and l["kes"] > 0 for l in saved),
+                "lines": saved, "locked": True, "summary": ledger.get("summary"),
+                "coverage": ledger.get("coverage"), "vs_target_pct": ledger.get("vs_target_pct")}
+    groups = (db.query(models.RestaurantExpense.category, func.sum(models.RestaurantExpense.amount_cents))
+              .filter(models.RestaurantExpense.restaurant_id == restaurant.id,
+                      models.RestaurantExpense.business_date >= start.date(), models.RestaurantExpense.business_date < end.date())
+              .group_by(models.RestaurantExpense.category).order_by(func.sum(models.RestaurantExpense.amount_cents).desc()).all())
+    dated = sum(int(cents) for _, cents in groups)
+    coverage = {"expense_groups": [{"category": label or "Uncategorised", "kes": int(cents) / 100} for label, cents in groups],
+                "recurring_kes": (bills - dated) / 100}
+    return {"period": period, "has_sales": revenue > 0, "lines": lines, "locked": False,
+            "vs_target_pct": round(100 * revenue / target, 1) if target and revenue else None,
+            "summary": f"Result as entered {net/100:,.2f} KES on paid sales {revenue/100:,.2f} KES.",
+            "coverage": coverage, "empty": "No paid sales recorded in this period."}
 
 
 @router.post("/pnl/monthly/{period}/lock")
@@ -179,11 +186,22 @@ def lock_month(period: str, db: Session = Depends(get_db), current_user=Depends(
     ledger = {
         "locked_at": utcnow().isoformat(),
         "lines": payload["lines"],
+        "coverage": payload.get("coverage"),
+        "vs_target_pct": payload.get("vs_target_pct"),
         "summary": payload.get("summary"),
     }
     write_month_ledger(db, restaurant, period, ledger)
     db.commit()
     return {"period": period, "locked": True}
+
+
+def export_lines(data):
+    labels = {"Sales": "Paid sales", "Food cost": "Estimated ingredients", "Gross profit": "After ingredients",
+              "Bills": "Running costs", "Pay": "Recorded shift pay", "Net": "Result as entered"}
+    for row in data.get("lines") or []:
+        sign = -1 if row["line"] in ("Food cost", "Bills", "Pay") else 1
+        share = row.get("pct_sales")
+        yield labels.get(row["line"], row["line"]), sign * row["kes"], sign * share if share is not None else None
 
 
 @router.get("/export/monthly/{period}.xlsx")
@@ -194,8 +212,14 @@ def export_xlsx(period: str, db: Session = Depends(get_db), current_user=Depends
     ws = wb.active
     ws.title = period
     ws.append(["Line", "KES", "% of sales"])
-    for row in data.get("lines") or []:
-        ws.append([row["line"], row["kes"], row.get("pct_sales")])
+    for label, amount, share in export_lines(data):
+        ws.append([label, amount, share])
+    ws.append([])
+    ws.append(["Complete payroll, taxes and final net profit are unverified."])
+    ws.column_dimensions["A"].width = 58
+    ws.column_dimensions["B"].width = 18
+    for cell in ws["B"][1:7]:
+        cell.number_format = "#,##0.00;[Red]-#,##0.00;0.00"
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
@@ -214,11 +238,10 @@ def export_pdf(period: str, db: Session = Depends(get_db), current_user=Depends(
     c = canvas.Canvas(buf, pagesize=A4)
     c.drawString(72, 800, f"Monthly P&L — {period}")
     y = 770
-    for row in data.get("lines") or []:
-        c.drawString(72, y, f"{row['line']}: {row['kes']:,.0f} KES")
+    for label, amount, _ in export_lines(data):
+        c.drawString(72, y, f"{label}: {amount:,.2f} KES")
         y -= 18
-    if data.get("summary"):
-        c.drawString(72, y - 10, str(data["summary"])[:120])
+    c.drawString(72, y - 10, "Complete payroll, taxes and final net profit are unverified.")
     c.showPage()
     c.save()
     buf.seek(0)

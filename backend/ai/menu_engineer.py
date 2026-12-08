@@ -114,10 +114,8 @@ def get_menu_engineering(
 
     if recipe_costs is None:
         recipe_costs = dish_cost_map(db, restaurant_id)
-    for item in items:
-        rc = recipe_costs.get(item.id, 0)
-        if rc > 0:
-            item.cost_price = rc
+    def item_cost(item):
+        return recipe_costs.get(item.id) or item.cost_price or 0
 
     if not items:
         return _empty_response()
@@ -126,7 +124,8 @@ def get_menu_engineering(
     # see ai/analysis_clock.py. Historical/imported data that doesn't extend
     # to today would otherwise make every window below empty.
     if now is None:
-        now = analysis_anchor(db, restaurant_id)
+        from services.owner_sales_window import latest_paid_sale
+        now = latest_paid_sale(db, restaurant_id)
     seven_days_ago = now - timedelta(days=7)
     thirty_days_ago = now - timedelta(days=30)
 
@@ -149,6 +148,9 @@ def get_menu_engineering(
             models.Order.restaurant_id == restaurant_id,
             models.Order.status != models.OrderStatus.CANCELLED,
             models.Order.created_at >= thirty_days_ago,
+            models.Order.created_at <= now,
+            models.Order.is_paid.is_(True),
+            models.OrderItem.unit_price > 0,
         )
         .group_by(models.OrderItem.menu_item_id)
         .all()
@@ -177,6 +179,9 @@ def get_menu_engineering(
             models.Order.restaurant_id == restaurant_id,
             models.Order.status != models.OrderStatus.CANCELLED,
             models.Order.created_at >= thirty_days_ago,
+            models.Order.created_at <= now,
+            models.Order.is_paid.is_(True),
+            models.OrderItem.unit_price > 0,
         )
         .group_by(models.OrderItem.menu_item_id, hour_expr)
         .all()
@@ -189,7 +194,7 @@ def get_menu_engineering(
     total_qty_sold = sum(order_counts.values()) if order_counts else 1
     avg_popularity = total_qty_sold / max(len(items), 1)
     popularity_cutoff = POPULARITY_INDEX * avg_popularity
-    all_margins = [(i.price - (i.cost_price or 0)) for i in items]
+    all_margins = [(i.price - item_cost(i)) for i in items]
     avg_margin = sum(all_margins) / max(len(all_margins), 1)
 
     # Days in dataset
@@ -203,9 +208,9 @@ def get_menu_engineering(
     for item in items:
         qty_sold = order_counts.get(item.id, 0)
         revenue = revenue_map.get(item.id, 0)
-        margin = item.price - (item.cost_price or 0)
+        margin = item.price - item_cost(item)
         contribution = qty_sold * margin
-        food_cost_pct = round(((item.cost_price or 0) / max(item.price, 1)) * 100, 1)
+        food_cost_pct = round((item_cost(item) / max(item.price, 1)) * 100, 1)
         popularity_pct = round((qty_sold / max(total_qty_sold, 1)) * 100, 1)
         sell_through_per_day = round(qty_sold / total_days, 2)
 
@@ -249,7 +254,7 @@ def get_menu_engineering(
             "name": item.name,
             "category": item.category,
             "price": item.price,
-            "cost_price": item.cost_price or 0,
+            "cost_price": item_cost(item),
             "margin": margin,
             "margin_pct": round((margin / max(item.price, 1)) * 100, 1),
             "food_cost_pct": food_cost_pct,

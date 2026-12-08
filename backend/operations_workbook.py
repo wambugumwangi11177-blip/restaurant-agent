@@ -439,6 +439,10 @@ def _parse_receiving(parsed: ParsedWorkbook, rows: list) -> None:
             "quantity": qty,
             "unit": unit,
             "receipt_line": _text(_cell(row, mapping, "Receipt line")),
+            "buy_unit": _text(_cell(row, mapping, "Buy unit")),
+            "buy_quantity": _number(_cell(row, mapping, "Accepted qty")),
+            "buy_price": _number(_cell(row, mapping, "Supplier price KES", "Supplier price KSh")),
+            "invoice_value": _number(_cell(row, mapping, "Invoice value KES", "Invoice value KSh")),
         }))
 
 
@@ -595,6 +599,9 @@ def apply_operations_extras(db: Session, restaurant_id: int, user: models.User, 
             received_at=received_at,
             notes=" · ".join(note_parts),
             status="keyed",
+            record_source="import",
+            grn_reference=grn_id,
+            invoice_reference=first.get("invoice_id") or None,
         )
         db.add(receipt)
         db.flush()
@@ -608,6 +615,11 @@ def apply_operations_extras(db: Session, restaurant_id: int, user: models.User, 
                 unit=line.values.get("unit") or "",
                 keyed_by_user_id=user.id,
                 keyed_at=received_at,
+                source_line=line.values.get("receipt_line") or None,
+                buy_unit=line.values.get("buy_unit") or None,
+                buy_quantity=line.values.get("buy_quantity"),
+                buy_price_cents=_kes_to_cents(line.values["buy_price"]) if line.values.get("buy_price") is not None else None,
+                invoice_value_cents=_kes_to_cents(line.values["invoice_value"]) if line.values.get("invoice_value") is not None else None,
             ))
         _mark(db, restaurant_id, "receiving", key)
         summary["receiving"]["inserted"] += 1

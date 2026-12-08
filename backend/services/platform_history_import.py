@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 import models
 from operations_workbook import _as_date, _kes_to_cents, _nairobi_to_utc, _number, _text
+from services import history_report
 from services.history_import_context import HistoryImportContext
 
 NAIROBI = ZoneInfo("Africa/Nairobi")
@@ -53,7 +54,7 @@ def extract_history_csvs(data: bytes) -> dict[str, bytes]:
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
         for info in zf.infolist():
             base = info.filename.split("/")[-1].lower()
-            if base in HISTORY_CSV_FILES:
+            if base in HISTORY_CSV_FILES or base.removesuffix(".csv") in history_report.SOURCES and base.endswith(".csv"):
                 out[base] = zf.read(info)
     if not out:
         raise ValueError("Zip has no history CSV files (expenses.csv, day_totals.csv, …).")
@@ -184,7 +185,7 @@ def apply_history_pack(
     ctx = HistoryImportContext.build(db, restaurant_id, user, day_shift=day_shift)
     summary = _blank_summary()
     ordered = [name for name in IMPORT_FILE_ORDER if name in files]
-    ordered.extend(name for name in sorted(files.keys()) if name not in ordered)
+    tables = {}
 
     for fname in ordered:
         blob = files[fname]
@@ -195,6 +196,8 @@ def apply_history_pack(
         except Exception as exc:
             part["failed"].append({"row": 0, "error": str(exc)})
             continue
+        if sheet in history_report.SOURCES:
+            tables[sheet] = rows
         if sheet == "expenses":
             _import_expenses(ctx, rows, part)
         elif sheet == "ingredient_handovers":
@@ -211,6 +214,11 @@ def apply_history_pack(
             _import_day_totals(ctx, rows, part)
         ctx.flush_new_items()
         ctx.flush_pending_keys()
+    for source in history_report.SOURCES:
+        filename = source + ".csv"
+        if filename in files and source not in tables:
+            tables[source] = _parse_csv_table(files[filename])
+    history_report.capture(db, restaurant_id, tables, day_shift, _service_date)
     db.flush()
     if day_shift and day_shift.days:
         summary["_meta"] = {"date_shift_days": day_shift.days}
@@ -231,9 +239,15 @@ def _import_expenses(ctx: HistoryImportContext, rows: list[dict[str, str]], part
             if ctx.key_taken("history_expenses", key):
                 part["skipped"] += 1
                 continue
-            kes = _number(_field(row, "expense_kes", "expense kes", "amount_kes", "expense amount kes")) or 0.0
-            fraction = _number(_field(row, "quantity", "month_fraction", "qty")) or 1.0
-            amount = _kes_to_cents(kes * fraction)
+            # A supplied line total already includes its quantity / month fraction.
+            kes = _number(_field(row, "expense_kes", "amount_kes", "expense_amount_kes"))
+            if kes is None:
+                rate = _number(_field(row, "rate_kes"))
+                quantity = _number(_field(row, "quantity", "month_fraction", "qty"))
+                if rate is None or quantity is None:
+                    raise ValueError("expense total or rate and quantity required")
+                kes = rate * quantity
+            amount = _kes_to_cents(kes)
             created = _created(ctx, row)
             pending.append(
                 models.RestaurantExpense(
@@ -384,6 +398,11 @@ def _import_invoices(ctx: HistoryImportContext, rows: list[dict[str, str]], part
             )
             if paid_instant:
                 receipt.invoice_paid_at = paid_instant
+            for field, attribute in (("invoice_face_kes", "invoice_face_cents"), ("paid_kes", "invoice_paid_cents"),
+                                     ("open_payable_kes", "invoice_open_cents")):
+                value = _number(_field(row, field))
+                if value is not None:
+                    setattr(receipt, attribute, int(round(value * 100)))
             ctx.mark("history_invoices", key)
             part["inserted"] += 1
         except Exception as exc:
@@ -490,6 +509,9 @@ def _import_daily_store(ctx: HistoryImportContext, rows: list[dict[str, str]], p
                     inventory_item_id=item.id,
                     item_name=item_name,
                     unit=_field(row, "unit", "store_unit") or "",
+                    stock_key=_field(row, "stock_key") or None,
+                    service_date=biz,
+                    issued_qty=_number(_field(row, "raw_to_prep_qty")),
                     expected_qty=qty,
                     counted_qty=qty,
                 )
@@ -544,55 +566,29 @@ def _import_day_totals(ctx: HistoryImportContext, rows: list[dict[str, str]], pa
                 part["skipped"] += 1
                 continue
             created = _created(ctx, row)
-            cash = (
-                _kes_to_cents(
-                    _number(
-                        _field(
-                            row,
-                            "cash_counted_kes",
-                            "gross_till_kes",
-                            "model_net_sales_kes",
-                            "cash counted kes",
-                            "cash_kes",
-                            "till_cash",
-                        )
-                    )
-                )
-                or 0
-            )
-            mpesa = (
-                _kes_to_cents(
-                    _number(
-                        _field(
-                            row,
-                            "mpesa_counted_kes",
-                            "payment_fees_kes",
-                            "m-pesa_counted_kes",
-                            "mpesa_kes",
-                        )
-                    )
-                )
-                or 0
-            )
-            if biz not in existing_dates:
+            cash = _number(_field(row, "cash_counted_kes", "cash_kes", "till_cash"))
+            mpesa = _number(_field(row, "mpesa_counted_kes", "m-pesa_counted_kes", "mpesa_kes"))
+            # Both tender fields on a cash-close record are non-nullable. A gross
+            # sales total and payment fees are not physical closing counts.
+            if cash is not None and mpesa is not None and biz not in existing_dates:
                 existing_dates.add(biz)
                 cash_rows.append(
                     models.DayCashClose(
                         restaurant_id=ctx.restaurant_id,
                         business_date=biz,
                         user_id=ctx.user.id,
-                        cash_counted_cents=cash,
-                        mpesa_counted_cents=mpesa,
+                        cash_counted_cents=_kes_to_cents(cash),
+                        mpesa_counted_cents=_kes_to_cents(mpesa),
                         created_at=created,
                         record_source="import",
                     )
                 )
             spoil_item = _field(row, "spoiled_ingredient", "ingredient", "spoilage_item", "item_name")
             spoil_qty = _number(
-                _field(row, "spoiled_qty", "discard_units", "spoilage_qty", "quantity")
+                _field(row, "spoiled_qty", "spoilage_qty")
             )
             spoil_kes = _number(_field(row, "store_spoilage_kes", "store spoilage kes", "spoilage_kes"))
-            if (spoil_item or spoil_kes) and spoil_qty is not None and spoil_qty > 0:
+            if spoil_item and spoil_qty is not None and spoil_qty > 0:
                 label = spoil_item or "Store spoilage"
                 item = ctx.get_or_create_item(label, _field(row, "spoiled_unit", "unit"))
                 ctx.flush_new_items()

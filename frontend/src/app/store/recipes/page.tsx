@@ -37,6 +37,12 @@ export default function StoreRecipesPage() {
 
   const account = stepById(setup, "account");
   const recipes = stepById(setup, "recipes");
+  if (setup?.owner_history_review && account?.state !== "done") {
+    return <section className="owner-glass-panel space-y-3 rounded-3xl p-4"><h2>Recorded recipes · {dishes.length} dishes</h2>
+      <p>Quantities are per serving. Account setup is required to edit.</p>
+      {dishes.map(d=><details key={d.id}><summary>{d.name}</summary><ul>{d.lines.map(l=><li key={l.id}>{l.ingredient_name} · {l.quantity} {l.unit}</li>)}</ul></details>)}
+      <Link href="/store/account" className="underline">Open account</Link></section>;
+  }
   if (setup && account?.state !== "done") {
     return (
       <section className="owner-glass-panel rounded-3xl p-4">

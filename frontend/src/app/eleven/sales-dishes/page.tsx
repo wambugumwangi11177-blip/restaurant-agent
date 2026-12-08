@@ -20,7 +20,7 @@ export default function ElevenSalesDishesPage() {
           <p>Sales and dish mix appear when your POS link goes live.</p>
           <p className="text-zinc-400">
             We do not show placeholder bestsellers or revenue. Connect QuickSell (or your POS webhook), then replay
-            receipts from Settings → Till to load sales into Eleven.
+            receipts from Settings → Till to load sales for this restaurant.
           </p>
           <Link href="/eleven/settings/till" className="inline-block text-[var(--accent)] hover:underline">
             Till & POS evidence

@@ -49,6 +49,7 @@ export type SetupPayload = {
   must_change_password: boolean;
   has_pin: boolean;
   app_unlocked: boolean;
+  owner_history_review?: boolean;
   unlocked_modules?: string[];
   answers?: GivenAnswer[];
   stock_followup?: StockFollowup | null;

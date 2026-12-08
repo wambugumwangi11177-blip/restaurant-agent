@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import HistoricalReport from "@/components/eleven/HistoricalReport";
 import OwnerShell from "@/components/eleven/OwnerShell";
 import ApprovalCard from "@/components/approvals/ApprovalCard";
 import { feedEventLine, useOwnerFeed, type FeedEvent } from "@/components/eleven/OwnerFeed";
@@ -9,6 +10,7 @@ import api from "@/lib/api";
 import { formatKes } from "@/lib/formatKes";
 
 type Today = {
+  history?: {first:string; last:string; tickets:number; kes:number};
   has_sales: boolean;
   sales_kes: number;
   tickets: number;
@@ -61,7 +63,7 @@ export default function ElevenHomePage() {
   const feedReady = Boolean(data);
 
   return (
-    <OwnerShell title="Home">
+    <OwnerShell title="Home"><HistoricalReport compact />
       {error && <p className="text-sm text-red-300">{error}</p>}
       {todayError && <p className="text-sm text-red-300">{todayError}</p>}
       {!feedReady && !error && <p className="text-sm text-zinc-500">Loading decisions…</p>}
@@ -134,8 +136,12 @@ function TodaySummary({ today, failed }: { today: Today | null; failed?: boolean
   if (!today.has_sales) {
     return (
       <>
-        <p className="text-lg text-zinc-100">Today&apos;s sales: 0 KES</p>
-        <p className="text-xs text-zinc-400">{today.empty_sales}</p>
+        <p className="text-lg text-zinc-100">No paid tickets recorded today</p>
+        {today.history ? <div className="w-full space-y-1 text-sm">
+          <p>{formatKes(today.history.kes)} from {today.history.tickets} recorded tickets</p>
+          <p className="text-xs text-zinc-400">{today.history.first} to {today.history.last} · paid orders</p>
+          <div className="flex flex-wrap gap-4 pt-2 text-sm underline"><Link href="/eleven/money/pnl">Monthly P&amp;L</Link><Link href="/eleven/stock/prep">Prep plan</Link><Link href="/eleven/money/bills">Bill Radar</Link></div>
+        </div> : <p className="text-xs text-zinc-400">{today.empty_sales}</p>}
       </>
     );
   }

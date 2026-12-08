@@ -33,7 +33,7 @@ type MoneyBoard = {
     empty?: string;
     cash_expected_note?: string;
   };
-  series?: { points?: { day: string; revenue_kes: number }[]; has_sales?: boolean; empty?: string };
+  series?: { through?:string; points?: { day: string; revenue_kes: number }[]; has_sales?: boolean; empty?: string };
   forecast?: Record<string, unknown>;
   waterfall?: Record<string, unknown>;
   where?: { has_sales?: boolean; slices?: { name: string; kes: number }[]; empty?: string };
@@ -90,6 +90,7 @@ export default function ElevenMoneyPage() {
   return (
     <OwnerShell title="Money">
       <div className="owner-premium-stack">
+        {series?.through && <p className="text-xs text-zinc-400">Historical sales through {series.through} · current-day figures are labelled separately.</p>}
         {todayError && <p className="text-sm text-red-300">{todayError}</p>}
         <section className="owner-glass-panel space-y-1 px-4 py-3">
           <p className="text-xs uppercase tracking-wide text-zinc-400">Sales</p>
@@ -202,8 +203,8 @@ export default function ElevenMoneyPage() {
         <ExplainedCard
           title="Bills and cash after bills"
           headline={lowest ? `Lowest point: ${formatKes(lowest.after_bills_kes)}` : undefined}
-          verdict={lowest ? (lowest.after_bills_kes < 0 ? { tone: "bad", text: "Bills will outrun cash. Act before that day." } : { tone: "good", text: "Cash stays above zero." }) : undefined}
-          what="The line is the cash you expect to have each day after approved bills are paid. Where it drops below zero you will be short."
+          verdict={lowest ? (lowest.after_bills_kes < 0 ? { tone: "bad", text: "The model falls below its assumed opening zero. Check bank and till balances." } : { tone: "good", text: "The model stays above its assumed opening zero." }) : undefined}
+          what="The model starts at KES 0 and adds recorded sales less billed expenses. Actual cash requires a reconciled opening balance."
           detailHref="/eleven/money/bills"
           hasData={afterBills.length > 0}
           emptyHint="Add bills to see this."

@@ -80,14 +80,14 @@ def test_history_pack_real_headers_idempotent(client, db_session, monkeypatch):
         .all()
     )
     assert len(expenses) == 3
-    # Daily accrual: expense_kes * month fraction (CHEF row)
-    assert expenses[0].amount_cents == 3_222
+    # The source line total already includes the monthly fraction.
+    assert expenses[0].amount_cents == 96_667
     cash = (
         db_session.query(models.DayCashClose)
         .filter(models.DayCashClose.restaurant_id == restaurant_id, models.DayCashClose.business_date == date(2026, 9, 1))
         .first()
     )
-    assert cash.cash_counted_cents == 820_000
+    assert cash is None
     spoil = (
         db_session.query(models.SpoilageRecord)
         .filter_by(restaurant_id=restaurant_id, quantity=50)

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Enum as SqEnum, DateTime, Float, Text, Date, Time, Index, UniqueConstraint, CheckConstraint, text, event
+from sqlalchemy import LargeBinary, Column, Integer, String, Boolean, ForeignKey, Enum as SqEnum, DateTime, Float, Text, Date, Time, Index, UniqueConstraint, CheckConstraint, text, event
 from sqlalchemy.orm import relationship, declarative_base
 import enum
 from time_utils import utcnow
@@ -2035,6 +2035,9 @@ class DeliveryReceipt(Base):
     reviewed_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
     record_source = Column(String, nullable=False, default="live", server_default="live")
+    invoice_face_cents = Column(Integer, nullable=True)
+    invoice_paid_cents = Column(Integer, nullable=True)
+    invoice_open_cents = Column(Integer, nullable=True)
     invoice_reference = Column(String, nullable=True)
     invoice_due_on = Column(Date, nullable=True)
     invoice_paid_at = Column(DateTime, nullable=True)
@@ -2081,6 +2084,11 @@ class DeliveryReceiptLine(Base):
     item_name = Column(String, nullable=False)
     quantity = Column(Float, nullable=False)
     unit = Column(String, nullable=False, default="")
+    source_line = Column(String, nullable=True)
+    buy_quantity = Column(Float, nullable=True)
+    buy_unit = Column(String, nullable=True)
+    buy_price_cents = Column(Integer, nullable=True)
+    invoice_value_cents = Column(Integer, nullable=True)
     keyed_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     keyed_at = Column(DateTime, default=utcnow, nullable=False)
 
@@ -2222,6 +2230,9 @@ class DayCloseLine(Base):
     inventory_item_id = Column(Integer, ForeignKey("inventory_items.id"), nullable=False)
     item_name = Column(String, nullable=False)
     unit = Column(String, nullable=False, default="")
+    stock_key = Column(String, nullable=True)
+    service_date = Column(Date, nullable=True)
+    issued_qty = Column(Float, nullable=True)
     expected_qty = Column(Float, nullable=False)
     counted_qty = Column(Float, nullable=False)
 
@@ -2340,3 +2351,14 @@ def _staff_entry_audit_no_update(mapper, connection, target):
 @event.listens_for(StaffEntryAudit, "before_delete")
 def _staff_entry_audit_no_delete(mapper, connection, target):
     raise ValueError("Staff entry audit rows are append-only")
+
+class HistoricalReportSource(Base):
+    __tablename__ = "historical_report_sources"
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id", ondelete="CASCADE"), primary_key=True)
+    service_date = Column(Date, primary_key=True)
+    source = Column(String(40), primary_key=True)
+    original_date = Column(Date, nullable=False)
+    imported_at = Column(DateTime, nullable=False)
+    digest = Column(String(64), nullable=False)
+    row_count = Column(Integer, nullable=False)
+    records = Column(LargeBinary, nullable=False)

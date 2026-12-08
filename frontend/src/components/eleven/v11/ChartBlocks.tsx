@@ -52,13 +52,13 @@ export function SalesLineBlock({
   const ticks = pts.length > 1 ? [pts[0].day, pts[Math.floor(pts.length / 2)].day, pts[pts.length - 1].day] : undefined;
   return (
     <ExplainedCard
-      title="Sales · last 30 days"
-      headline={`${formatKes(total)} in ${pts.length} days`}
+      title="Sales by recorded day"
+      headline={`${formatKes(total)} across ${pts.length} recorded days`}
       sub={`About ${formatKes(avg)} a day`}
       verdict={weekVerdict(pctChange(last7, prev7), "the week before")}
       what={`Each point is one day of paid tickets. Best day ${fmtDay(best?.day)} (${formatKes(best?.revenue_kes)}), slowest ${fmtDay(worst?.day)} (${formatKes(worst?.revenue_kes)}).`}
       why="Verdict compares the last 7 days with the 7 days before. Red if sales are down more than 15%."
-      freshness="Live · from your till"
+      freshness={pts.length ? "Paid ticket records · through "+pts[pts.length-1].day : "Paid ticket records"}
       detailHref={has ? "/eleven/money/sales" : undefined}
       hasData={has}
       loadError={loadError}
@@ -79,7 +79,7 @@ export function SalesLineBlock({
   );
 }
 
-export function WeekBarsBlock({ data }: { data: { has_sales?: boolean; this_week_kes?: number; last_week_kes?: number; empty?: string } | null }) {
+export function WeekBarsBlock({ data }: { data: { has_sales?: boolean; this_week_kes?: number; last_week_kes?: number; through?:string; week_start?:string; prior_week_start?:string; empty?: string } | null }) {
   const has = !!data?.has_sales;
   const thisW = data?.this_week_kes ?? 0;
   const lastW = data?.last_week_kes ?? 0;
@@ -87,13 +87,13 @@ export function WeekBarsBlock({ data }: { data: { has_sales?: boolean; this_week
   const diff = thisW - lastW;
   return (
     <ExplainedCard
-      title="This week vs last"
-      headline={`${formatKes(thisW)} this week`}
-      sub={change == null ? undefined : `${diff >= 0 ? "+" : "-"}${formatKes(Math.abs(diff))} (${change > 0 ? "+" : ""}${change}%) vs ${formatKes(lastW)} last week`}
+      title="Two recorded weeks"
+      headline={`${formatKes(thisW)} in the later week`}
+      sub={change == null ? undefined : `${diff >= 0 ? "+" : "-"}${formatKes(Math.abs(diff))} (${change > 0 ? "+" : ""}${change}%) vs ${formatKes(lastW)} in the earlier week`}
       verdict={weekVerdict(change, "last week")}
       what="The last seven days against the seven days before them. The number on each bar is that week's sales in KES."
       why="Same rule as the 30-day line: red if down more than 15%, amber if down 5–15%."
-      freshness="Live · from your till"
+      freshness={`Prior week from ${data?.prior_week_start ?? "—"} · later week ${data?.week_start ?? "—"} to ${data?.through ?? "—"}`}
       hasData={has}
       emptyHint={data?.empty ?? "No sales recorded yet."}
     >
@@ -154,8 +154,8 @@ export function plainLine(label: string): string {
   if (l.startsWith("food")) return "Ingredients";
   if (l.startsWith("gross")) return "Left after ingredients";
   if (l.startsWith("bills")) return "Running costs";
-  if (l.startsWith("pay")) return "Wages";
-  if (l === "net") return "What you kept";
+  if (l.startsWith("pay")) return "Recorded shift pay";
+  if (l === "net") return "Result as entered";
   return label;
 }
 
@@ -164,47 +164,32 @@ export function WaterfallBlock({ data, hrefDetail = true }: { data: { steps?: St
   const has = !!data?.has_sales && steps.length > 0;
   const sales = steps[0]?.kes ?? 0;
   const net = steps[steps.length - 1]?.kes ?? 0;
-  const rows: { name: string; base: number; size: number; text: string; color: string }[] = [];
-  let running = 0;
-  steps.forEach((s, i) => {
-    const subtotal = i === 0 || /gross|net/i.test(s.label);
-    if (subtotal) {
-      running = s.kes;
-      rows.push({ name: plainLine(s.label), base: 0, size: Math.max(s.kes, 0), text: fmtK(s.kes), color: GREEN });
-    } else {
-      const drop = Math.abs(s.kes);
-      running -= drop;
-      rows.push({ name: plainLine(s.label), base: Math.max(running, 0), size: drop, text: `-${fmtK(drop)}`, color: RED });
-    }
+  let balance = 0;
+  const rows = steps.map((step, index) => {
+    const subtotal = index === 0 || /gross|net/i.test(step.label);
+    const from = subtotal ? 0 : balance;
+    balance = subtotal ? step.kes : balance + step.kes;
+    return { name: plainLine(step.label), from, to: balance, amount: step.kes };
   });
-  const keptPct = sales ? Math.round((net / sales) * 1000) / 10 : 0;
-  const verdict: Verdict = keptPct >= 15 ? { tone: "good", text: "A healthy share is left at the end." } : keptPct >= 5 ? { tone: "watch", text: "Thin: most of every sale is already spoken for." } : { tone: "bad", text: "Almost nothing is left after costs." };
+  const low = Math.min(0, ...rows.map(row => Math.min(row.from, row.to)));
+  const high = Math.max(0, ...rows.map(row => Math.max(row.from, row.to)));
+  const position = (value: number) => 100 * (value - low) / (high - low || 1);
   return (
-    <ExplainedCard
-      title="Where the money goes · this month"
-      headline={`You kept ${formatKes(net)}`}
-      sub={`Out of ${formatKes(sales)} sold: KES ${keptPct} of every KES 100`}
-      verdict={verdict}
-      what="Read it left to right. Green is money you have; each red step takes some away until what you kept is left."
-      why="Sales minus ingredients, running costs and wages. Costs are only as complete as what your team has entered, so a missing cost makes the profit look bigger than it is."
-      freshness="As entered · includes costs entered so far"
-      detailHref={has && hrefDetail ? "/eleven/money/pnl" : undefined}
-      hasData={has}
-      emptyHint={data?.empty ?? "No sales recorded yet."}
-    >
-      <ResponsiveContainer width="100%" height={200}>
-        <BarChart data={rows} margin={{ top: 20, right: 8, left: 0, bottom: 0 }}>
-          <XAxis dataKey="name" tick={{ fill: "#a1a1aa", fontSize: 9 }} interval={0} axisLine={false} tickLine={false} />
-          <YAxis hide domain={[0, "dataMax"]} />
-          <Bar dataKey="base" stackId="w" fill="transparent" />
-          <Bar dataKey="size" stackId="w" radius={[4, 4, 0, 0]}>
-            {rows.map((r, i) => (
-              <Cell key={i} fill={r.color} />
-            ))}
-            <LabelList dataKey="text" position="top" fill="#e4e4e7" fontSize={10} />
-          </Bar>
-        </BarChart>
-      </ResponsiveContainer>
+    <ExplainedCard title="Paid sales to result as entered" headline={formatKes(net)}
+      sub={`From ${formatKes(sales)} in recorded sales`}
+      what="Each deduction starts at the previous balance. Subtotals start at zero."
+      why="Ingredient estimates, entered running costs and shift pay contribute to the result. Tax and complete payroll require separate reconciliation."
+      freshness="Recorded amounts · KES" detailHref={has && hrefDetail ? "/eleven/money/pnl" : undefined}
+      hasData={has} emptyHint={data?.empty ?? "No sales recorded for this window."}>
+      <ul className="space-y-2 text-sm">{rows.map(row => (
+        <li key={row.name}>
+          <div className="flex justify-between gap-2"><span>{row.name}</span><span className="tabular-nums">{formatKes(row.amount)}</span></div>
+          <div className="relative mt-1 h-2 rounded bg-white/5" aria-hidden>
+            <span className="absolute h-full border-l border-white/50" style={{left: position(0) + "%"}} />
+            <span className="absolute h-full rounded" style={{left: position(Math.min(row.from,row.to)) + "%",
+              width: Math.abs(position(row.to) - position(row.from)) + "%", minWidth: 1, background: row.amount < 0 ? RED : GREEN}} />
+          </div>
+        </li>))}</ul>
     </ExplainedCard>
   );
 }
@@ -325,7 +310,7 @@ export function WeekPairedDetailBlock({
       verdict={weekVerdict(change, "the same days last week")}
       what={`Each pair is the same weekday: this week against last. Weakest day ${worst?.day ?? "—"} (${formatKes(worst?.this_kes ?? 0)}).`}
       why="Shows which day moved the week verdict, not only the two weekly totals."
-      freshness="Live · from your till"
+      freshness={pts.length ? "Paid ticket records · through "+pts[pts.length-1].day : "Paid ticket records"}
       hasData={has}
       emptyHint={data?.empty ?? "No sales recorded yet."}
     >

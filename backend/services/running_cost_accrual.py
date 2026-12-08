@@ -98,5 +98,16 @@ def recurring_costs_cents_for_period(
                 year=y,
                 month=m,
             )
-            total += amount * occ
+            # Allocate this month's scheduled amount across its service days.
+            # Differences of cumulative cents conserve the full amount on roll-up.
+            calendar_days = monthrange(y, m)[1]
+            first = max(date(y, m, 1), start)
+            last = date(y, m, calendar_days)
+            left, right = max(period_start, first), min(period_end, last)
+            if left <= right and occ:
+                days = calendar_days
+                before = left.day - 1
+                through = right.day
+                budget = amount * occ
+                total += budget * through // days - budget * before // days
     return total

@@ -1,5 +1,6 @@
 "use client";
 
+import HistoricalReport from "@/components/eleven/HistoricalReport";
 import OwnerShell from "@/components/eleven/OwnerShell";
 import ExplainedCard from "@/components/eleven/charts/ExplainedCard";
 import { useOwnerGet } from "@/hooks/useOwnerV11";
@@ -9,6 +10,8 @@ import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "rec
 
 export default function MoneyBillsPage() {
   const { data } = useOwnerGet<{
+    invoice_summary?: {count:number;open_count:number;known_open_kes:number;zero_balance_count:number;unknown_count:number};
+    open_invoices?: {reference:string;due:string|null;kes:number}[];
     has_sales?: boolean;
     has_data?: boolean;
     paid?: number;
@@ -28,9 +31,18 @@ export default function MoneyBillsPage() {
 
   return (
     <OwnerShell title="Bills & cash">
+      <HistoricalReport focus="supplier_invoices" />
       <div className="owner-premium-stack">
+        {data?.invoice_summary && <section className="owner-glass-panel space-y-2 p-4 text-sm">
+          <h2 className="text-xs uppercase text-zinc-400">Bill Radar · supplier invoice records</h2>
+          <p className="text-xl">{formatKes(data.invoice_summary.known_open_kes)} recorded open</p>
+          <p>{data.invoice_summary.open_count} open · {data.invoice_summary.zero_balance_count} settled · {data.invoice_summary.unknown_count} without balance · {data.invoice_summary.count} invoices</p>
+          <p className="text-xs text-zinc-400">Balances as recorded in the invoice history. Confirm later payments before paying.</p>
+          <table className="w-full text-left"><thead><tr><th>Invoice</th><th>Due</th><th className="text-right">Open KES</th></tr></thead>
+            <tbody>{data.open_invoices?.map(row=><tr className="border-t border-white/10" key={row.reference}><td className="py-1">{row.reference}</td><td>{row.due ?? "Unrecorded"}</td><td className="text-right tabular-nums">{row.kes.toFixed(2)}</td></tr>)}</tbody></table>
+        </section>}
         <ExplainedCard
-          title="Bills due"
+          title="Recurring bill statuses"
           headline={`${data?.due ?? 0} due · ${data?.paid ?? 0} paid · ${data?.unknown ?? 0} unknown`}
           what="Running costs your team entered. You approve each payment — nothing is auto-paid."
           freshness="As entered"
@@ -41,7 +53,7 @@ export default function MoneyBillsPage() {
         </ExplainedCard>
 
         <ExplainedCard
-          title="Cash after bills"
+          title="Cash after bills · model from zero"
           headline={
             lowestKes != null
               ? `Lowest point: ${formatKes(lowestKes)}${lowestBill ? ` after ${lowestBill}` : ""}`
@@ -52,11 +64,11 @@ export default function MoneyBillsPage() {
             lowestKes != null && lowestKes < 0
               ? { tone: "bad", text: lowestBill ? `${lowestBill} pushed the running total below zero.` : "Bills pushed the running total below zero." }
               : series.length
-                ? { tone: "good", text: "Cash stays above zero in this window." }
+                ? { tone: "good", text: "The model stays above its starting zero." }
                 : undefined
           }
-          what="Expected cash from sales minus bills already entered, day by day."
-          why="Bills only reduce cash on the days they fall due in your records."
+          what="Recorded sales less billed expenses, accumulated from an assumed KES 0."
+          why="A reconciled opening bank and till balance is needed to estimate funds available. Supplier invoice balances are shown separately."
           freshness="As entered · bills and sales so far"
           hasData={series.length > 0}
           emptyHint={data?.empty ?? "Starts when bills are in Settings."}

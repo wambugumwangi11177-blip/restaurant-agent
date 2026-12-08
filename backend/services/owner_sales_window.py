@@ -6,13 +6,23 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from ai.analysis_clock import analysis_anchor
+from sqlalchemy import func
+
+import models
+from time_utils import utcnow
+
+
+def latest_paid_sale(db: Session, restaurant_id: int) -> datetime:
+    latest = db.query(func.max(models.Order.created_at)).filter(
+        models.Order.restaurant_id == restaurant_id, models.Order.is_paid.is_(True),
+        models.Order.status != models.OrderStatus.CANCELLED).scalar()
+    return latest or utcnow()
 
 
 def owner_sales_window(db: Session, restaurant_id: int, days: int) -> tuple[datetime, datetime]:
     """Trailing `days` ending at the restaurant's analysis anchor (not wall-clock only)."""
     days = max(1, min(int(days), 366))
-    end = analysis_anchor(db, restaurant_id)
+    end = latest_paid_sale(db, restaurant_id)
     start = end - timedelta(days=days)
     return start, end
 
@@ -20,7 +30,7 @@ def owner_sales_window(db: Session, restaurant_id: int, days: int) -> tuple[date
 def owner_month_buckets(db: Session, restaurant_id: int, count: int = 3) -> list[tuple[datetime, datetime, str]]:
     """`count` calendar months ending at the anchor month (oldest first)."""
     count = max(1, min(int(count), 24))
-    anchor = analysis_anchor(db, restaurant_id)
+    anchor = latest_paid_sale(db, restaurant_id)
     y, m = anchor.year, anchor.month
     raw: list[tuple[datetime, datetime, str]] = []
     for _ in range(count):

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import HistoricalReport from "@/components/eleven/HistoricalReport";
 import OwnerShell from "@/components/eleven/OwnerShell";
 import ExplainedCard, { type Verdict } from "@/components/eleven/charts/ExplainedCard";
 import { useOwnerGet } from "@/hooks/useOwnerV11";
@@ -20,24 +21,24 @@ export default function ElevenStockPage() {
     days_left?: number | null;
     days_label?: string;
     status: string;
-    unit?: string;
+    unit?: string; daily_use?: number|null; lead_days?: number|null; shortfall?: number|null; sample_days?: number; supplier?: string|null;
   };
-  const { data: levels, error: levelsError, loading: levelsLoading } = useOwnerGet<{ rows?: Row[]; has_data?: boolean; empty?: string }>("/api/v1/eleven/stock/levels", []);
+  const { data: levels, error: levelsError, loading: levelsLoading } = useOwnerGet<{ rows?: Row[]; through?:string; from?:string; has_data?: boolean; empty?: string }>("/api/v1/eleven/stock/levels", []);
   const { data: reorder } = useOwnerGet<{ rows?: { id: number; item: string; kes: number }[]; has_data?: boolean; empty?: string }>(
     "/api/v1/eleven/stock/reorder",
     [],
   );
   const { data: missing } = useOwnerGet<{
-    issued_kg?: number;
-    used_kg?: number;
-    gap_kg?: number;
+    issued?: number; unit?:string;
+    used?: number;
+    gap?: number;
     kes_risk?: number;
     item_name?: string;
     photo_url?: string;
     has_data?: boolean;
     empty?: string;
   }>("/api/v1/eleven/stock/missing", []);
-  const { data: trend } = useOwnerGet<{ points?: { day: string; qty: number }[]; has_data?: boolean; empty?: string }>(
+  const { data: trend } = useOwnerGet<{ item?:string; unit?:string; points?: { day: string; qty: number }[]; has_data?: boolean; empty?: string }>(
     "/api/v1/eleven/stock/use-trend",
     [],
   );
@@ -76,7 +77,7 @@ export default function ElevenStockPage() {
       ? { tone: "bad", text: `${tightest.name} is below par or inside lead time.` }
       : tightest.status === "amber"
         ? { tone: "watch", text: `${tightest.name} is getting low.` }
-        : { tone: "good", text: "Stock is within par on the items counted." }
+        : { tone: "neutral", text: "Check recorded cover and supplier lead days." }
     : undefined;
 
   const reorderRows = reorder?.rows ?? [];
@@ -84,31 +85,24 @@ export default function ElevenStockPage() {
   const wasteTop = wasteBars[0];
   const wasteTotal = wasteBars.reduce((a, b) => a + b.kes, 0);
 
-  const issued = missing?.issued_kg ?? 0;
-  const used = missing?.used_kg ?? 0;
-  const gap = missing?.gap_kg ?? 0;
-  const kesRisk = missing?.kes_risk ?? 0;
-  const missingVerdict: Verdict | undefined =
-    gap > 0
-      ? kesRisk >= 5000
-        ? { tone: "bad", text: "The gap is large enough to check today." }
-        : { tone: "watch", text: "More was used than issued — worth a count." }
-      : { tone: "good", text: "Issued and used are in line." };
-
+  const issued = missing?.issued ?? 0;
+  const used = missing?.used ?? 0;
+  const gap = missing?.gap ?? 0;
   const trendPts = trend?.points ?? [];
   const trendTotal = trendPts.reduce((a, p) => a + p.qty, 0);
 
   return (
     <OwnerShell title="Stock">
+      <HistoricalReport focus="daily_store" />
       <div className="owner-premium-stack">
         <ExplainedCard
           title="Stock levels"
           headline={tightest ? `${tightest.name} has about ${tightest.days_label ?? "no use yet"}` : undefined}
           sub={tightest ? `${tightest.on_hand} ${tightest.unit ?? "units"} on hand` : undefined}
           verdict={levelsVerdict}
-          what="Each line is on hand and days left at today's use rate. Sorted tightest first. Green is OK, amber is low, red is critical."
-          why="Days left = on hand ÷ usual use per day. Par is enough until the next delivery."
-          freshness="As entered · from Jack's counts"
+          what="Compare recorded stock with ingredient use and supplier timing. A lead-time shortfall needs a current count before ordering."
+          why="Days of cover = on hand ÷ mean quantity issued per observed day. Lead-time shortfall = expected use during lead days less on hand, floored at zero."
+          freshness={levels?.through ? `Stock-card usage · ${levels.from} to ${levels.through}` : "Recorded stock"}
           hasData={!!levels?.has_data}
           loadError={levelsError || undefined}
           pending={levelsLoading}
@@ -119,6 +113,8 @@ export default function ElevenStockPage() {
               <li key={r.name} className="flex justify-between gap-2">
                 <span className={r.status === "red" ? "text-red-300" : r.status === "amber" ? "text-amber-200" : "text-zinc-200"}>
                   {r.name}
+                  {r.daily_use != null && <small className="block text-zinc-400">{r.daily_use} {r.unit}/day · {r.sample_days} dated counts · {r.supplier ?? "supplier unrecorded"} · {r.lead_days ?? "—"} lead days</small>}
+                  {r.shortfall != null && r.shortfall > 0 && <small className="block">Check shortfall · {r.shortfall} {r.unit}</small>}
                 </span>
                 <span className="shrink-0 text-zinc-300">
                   {r.on_hand} {r.unit ?? "units"} · {r.days_label ?? (r.days_left != null ? `${r.days_left}d` : "no use yet")}
@@ -136,7 +132,7 @@ export default function ElevenStockPage() {
               ? { tone: "watch", text: "Approve before any line hits lead time." }
               : undefined
           }
-          what="Qty uses per day × supplier lead time. You approve; nothing is ordered by itself."
+          what="These are saved purchase-order drafts. Compare the quantity with the lead-time shortfall above."
           why="Draft POs wait for your approval and route to whoever orders."
           freshness="As entered · from counts and lead times"
           hasData={!!reorder?.has_data}
@@ -153,16 +149,16 @@ export default function ElevenStockPage() {
         </ExplainedCard>
 
         <ExplainedCard
-          title="Missing stock"
+          title="Stock movements to reconcile"
           headline={
             missing?.has_data
-              ? `${missing.item_name ?? "Stock"}: ${gap} kg missing (~${formatKes(kesRisk)})`
+              ? `${missing.item_name ?? "Stock"}: ${gap} ${missing.unit} difference`
               : undefined
           }
-          sub={missing?.has_data ? `Issued ${issued} kg · used ${used} kg` : undefined}
-          verdict={missing?.has_data ? missingVerdict : undefined}
-          what="Issued to the kitchen vs what recipes say should have been used on paid tickets. Photo from the last count when there is a gap."
-          why="The gap is waste, over-portioning, or stock that was not recorded."
+          sub={missing?.has_data ? `Issued ${issued} ${missing.unit} · sale deductions ${used} ${missing.unit}` : undefined}
+          verdict={missing?.has_data ? {tone:"neutral",text:"Check the physical count before recording a loss."} : undefined}
+          what="Kitchen issues and sale deductions recorded for this ingredient."
+          why="A difference requires matching opening and closing counts."
           freshness="As entered · from issues and the till"
           hasData={!!missing?.has_data}
           emptyHint={missing?.empty ?? "Starts when kitchen issues and sales move stock."}
@@ -177,7 +173,7 @@ export default function ElevenStockPage() {
             >
               <XAxis dataKey="name" tick={TICK} axisLine={false} tickLine={false} />
               <YAxis hide />
-              <Tooltip formatter={(v) => `${v} kg`} />
+              <Tooltip formatter={(v) => `${v} ${missing?.unit ?? ""}`} />
               <Bar dataKey="kg" fill="#8b7d72" radius={[4, 4, 0, 0]}>
                 <LabelList dataKey="kg" position="top" fill="#e4e4e7" fontSize={10} />
               </Bar>
@@ -190,8 +186,8 @@ export default function ElevenStockPage() {
         </ExplainedCard>
 
         <ExplainedCard
-          title="Use trend"
-          headline={trendPts.length ? `${Math.round(trendTotal)} units issued in ${trendPts.length} days` : undefined}
+          title={`Ingredient use · ${trend?.item ?? "recorded issues"} (${trend?.unit ?? "unit unrecorded"})`}
+          headline={trendPts.length ? `${Math.round(trendTotal)} ${trend?.unit ?? "units"} issued in ${trendPts.length} days` : undefined}
           what="Kitchen issues over the last month — each point is one day."
           why="A steady climb may mean higher sales; a sudden drop may mean counts were missed."
           freshness="As entered · from kitchen issues"

@@ -527,22 +527,14 @@ function stockPage() {
       go("Deliveries", "Supplier reliability"),
       go("Waste"),
     ) +
-    stats(
-      card(
-        "Stock on hand",
-        kes(sum(D.stock, "worth")),
-        D.stock.length + " tracked ingredients",
-      ),
-      card("Below target", shopping().length, "Check before ordering", "down"),
-      card(
-        "No recent use",
-        D.stock.filter((x) => !x.rate).length,
-        "No daily rate to project",
-      ),
-    ) +
+    wrap("overviewGap")(stockOverview()) +
     grid(
       box(
-        title("What needs topping up?"),
+        title(
+          ["Top up", "All", "No usage"].includes(filter)
+            ? "Stock levels"
+            : filter + " · Stock levels",
+        ),
         chips(
           ...["Top up", "All", "No usage"].map((x) =>
             btn("filter", x, x, filter === x ? "active" : ""),
@@ -591,7 +583,9 @@ function matches() {
         ? shopping()
         : filter === "All"
           ? D.stock
-          : D.stock.filter((x) => !x.rate);
+          : filter === "No usage"
+            ? D.stock.filter((x) => !x.rate)
+            : shopping().filter((x) => stockRisk(x) === filter);
   $("#matches").innerHTML =
     "<small>" +
     a.length +
@@ -607,16 +601,7 @@ function matches() {
               "",
               attr("sku", x.sku),
             )
-          : row(
-              x.ingredient,
-              fmt(x.qty) + " " + x.recipe_unit,
-              x.cover == null
-                ? "No usage estimate"
-                : fmt(x.cover) + " days left",
-              "Target " + fmt(target(x)) + " ›",
-              x.qty < target(x) ? "down" : "",
-              attr("item", x.item_id),
-            ),
+          : inventoryLine(x),
       )
       .join("");
 }
@@ -678,35 +663,21 @@ function forecast() {
   return (
     lead("Next week", "31 Oct – 6 Nov 2026 · After the last trading day") +
     grid(
-      box(
-        tag("Expected sales"),
-        title(kes(sum(a, "predicted_revenue"))),
-        chart(a, true),
-        p(
-          "Tap a bar to see the range. Estimates use weekday averages adjusted for recent changes in weekly sales.",
-        ),
-      ),
+      dailyRanges(a, top),
       hero(
-        title("Busiest day expected"),
-        p(
-          top.day +
-            " leads at " +
-            kes(top.predicted_revenue) +
-            ". Check bookings before increasing prep.",
+        tag("Expected weekly sales"),
+        '<div class="value">' + kes(sum(a, "predicted_revenue")) + "</div>",
+        row(
+          "Highest estimate",
+          top.day,
+          dt(top.date),
+          kes(top.predicted_revenue),
+          "up",
         ),
-        a
-          .map((x, i) =>
-            row(
-              dt(x.date) + " · " + x.day,
-              kes(x.predicted_revenue),
-              "",
-              "Range ›",
-              x === top ? "up" : "",
-              attr("future", i),
-            ),
-          )
-          .join(""),
-        link("Prep", "Check prep quantities"),
+        p(
+          "Check bookings before increasing prep. Estimates use weekday averages adjusted for recent sales.",
+        ),
+        link("Prep", "Check Saturday quantities"),
       ),
     )
   );
@@ -727,17 +698,16 @@ function prep() {
       box(
         title("Most requested on Saturdays"),
         p(
-          "Units served include free items. Prepare occasional orders on demand.",
+          "Units per Saturday, oldest to newest. Includes free items. Select a dish for its recipe.",
         ),
         a
           .map(([k, v]) =>
-            row(
-              M[k].offering,
-              fmt(v / n) + " per Saturday",
-              v + " served",
-              "Recipe ›",
-              "",
-              attr("sku", k),
+            prepLine(
+              k,
+              v,
+              D.days
+                .filter((x) => sat(x.day))
+                .map((x) => z[k].filter((t) => t.service_date === x.day)),
             ),
           )
           .join(""),
@@ -1237,8 +1207,10 @@ function dashboard() {
           '">' +
           (diff >= 0 ? "↑ " : "↓ ") +
           pct(Math.abs(diff / prev.sales)) +
-          " vs yesterday</span></div>",
-        spark(D.days.slice(-7)),
+          " vs yesterday</span><small>Yesterday · " +
+          kes(prev.sales) +
+          "</small></div>",
+        weekSales(D.days.slice(-7)),
       ),
       wrap("summary")(
         mini("Tickets", "<b>" + d.tickets + "</b>"),
@@ -1298,20 +1270,176 @@ function dashboard() {
     ),
   );
 }
-function spark(a) {
-  let max = Math.max(...a.map((x) => x.sales)),
-    points = a.map((x, i) => [6 + i * 29, 59 - (x.sales / max) * 50]);
-  return (
-    '<div class="spark"><svg viewBox="0 0 186 66" role="img" aria-label="Sales over seven trading days"><polyline points="' +
-    points.map((t) => t.join(",")).join(" ") +
-    '" fill="none" stroke="currentColor" stroke-width="2.5"/>' +
-    points
-      .map(
-        ([x, y]) =>
-          '<circle cx="' + x + '" cy="' + y + '" r="3" fill="currentColor"/>',
+function stockRisk(x) {
+  if (x.qty >= target(x)) return "On target";
+  if (x.qty <= 0) return "Out";
+  if (x.cover == null) return "Check usage";
+  return x.cover < x.cycle ? "Before delivery" : "Buffer";
+}
+function stockOverview() {
+  const a = shopping();
+  const labels = [
+    ["Out", "Out of stock"],
+    ["Before delivery", "May run out before delivery"],
+    ["Buffer", "Below safety target"],
+    ["Check usage", "No usage estimate"],
+  ];
+  const counts = labels.map(([k, label]) => [
+    k,
+    label,
+    a.filter((x) => stockRisk(x) === k).length,
+  ]);
+  return hero(
+    wrap("moneyTop")(
+      wrap("outcome")(
+        tag("Below target"),
+        '<div class="value ' +
+          (a.length ? "down" : "up") +
+          '">' +
+          a.length +
+          " <small>of " +
+          D.stock.length +
+          " ingredients</small></div>",
+        kes(sum(D.stock, "worth")) + " in stock",
+        p(D.stock.filter((x) => !x.rate).length + " with no recent use"),
+      ),
+      wrap("monthlyChart")(
+        title("Order priorities"),
+        counts
+          .filter(([k, l, n]) => n)
+          .map(([k, l, n]) =>
+            btn(
+              "risk",
+              k,
+              "<span>" + l + "</span><b>" + n + " ›</b>",
+              "riskRow" + (filter === k ? " active" : ""),
+            ),
+          )
+          .join("") || p("All ingredients meet their targets."),
+        p("Delivery timing uses each supplier’s usual cycle."),
+      ),
+    ),
+  );
+}
+function inventoryLine(x) {
+  const goal = target(x),
+    unit = " " + x.recipe_unit,
+    low = x.qty < goal;
+  return btn(
+    "item",
+    x.item_id,
+    wrap("flex")(
+      "<b>" + x.ingredient + "</b>",
+      '<span class="' +
+        (low ? "down" : "") +
+        '">' +
+        fmt(x.qty) +
+        unit +
+        " ›</span>",
+    ) +
+      (goal ? bar(Math.max(x.qty, 0), goal) : "") +
+      wrap("flex")(
+        "<small>" +
+          (x.cover == null ? "No estimate" : fmt(x.cover) + " days left") +
+          "</small>",
+        "<small>Target " + fmt(goal) + unit + "</small>",
+      ) +
+      (low
+        ? '<small class="short">' +
+          fmt(goal - x.qty) +
+          unit +
+          " short · " +
+          x.cycle +
+          "-day delivery cycle</small>"
+        : ""),
+    "inventoryLine",
+  );
+}
+function weekSales(a) {
+  const max = Math.max(...a.map((x) => x.sales), 1);
+  return wrap("weekSales")(
+    wrap("flex")("<small>Sales · KES</small>", "<small>24–30 Oct</small>"),
+    wrap("weekColumns")(
+      ...a.map((x) =>
+        btn(
+          "inspect",
+          D.days.indexOf(x),
+          "<span>" +
+            fmt(x.sales, 0) +
+            '</span><svg viewBox="0 0 20 60" preserveAspectRatio="none"><rect x="3" y="' +
+            (60 - (58 * x.sales) / max) +
+            '" width="14" rx="2" height="' +
+            (58 * x.sales) / max +
+            '" fill="currentColor"/></svg><small>' +
+            Number(x.day.slice(-2)) +
+            "</small>",
+        ),
+      ),
+    ),
+  );
+}
+function dailyRanges(a, top) {
+  const scale = 100 / Math.max(...a.map((x) => x.confidence_high));
+  return box(
+    title("Daily sales outlook"),
+    p(
+      "The vertical line marks expected sales. The band shows the estimated range in KES.",
+    ),
+    a
+      .map((x, i) =>
+        btn(
+          "future",
+          i,
+          wrap("flex")(
+            "<b>" + x.day + " · " + dt(x.date) + "</b>",
+            '<b class="' +
+              (x === top ? "up" : "") +
+              '">' +
+              fmt(x.predicted_revenue) +
+              " ›</b>",
+          ) +
+            '<svg viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><rect y="8" height="4" width="100" fill="#ffffff19"/><rect y="5" height="10" x="' +
+            x.confidence_low * scale +
+            '" width="' +
+            (x.confidence_high - x.confidence_low) * scale +
+            '" fill="#91cbfa70"/><path d="M' +
+            x.predicted_revenue * scale +
+            ' 1v18" stroke="#95ffdd" stroke-width="1.4"/></svg><small>' +
+            fmt(x.confidence_low) +
+            " – " +
+            fmt(x.confidence_high) +
+            "</small>",
+          "rangeLine",
+        ),
       )
-      .join("") +
-    "</svg><small>Last seven days</small></div>"
+      .join(""),
+  );
+}
+function prepLine(k, v, history) {
+  const served = history.map(
+    (d) => sum(d, "paid_units") + sum(d, "free_units"),
+  );
+
+  return btn(
+    "sku",
+    k,
+    wrap("flex")(
+      "<b>" + M[k].offering + "</b>",
+      "<span>" + fmt(v / history.length) + " / Sat ›</span>",
+    ) +
+      wrap("prepStrip")(
+        ...served.map(
+          (n) => '<span class="' + (n ? "up" : "") + '">' + n + "</span>",
+        ),
+      ) +
+      "<small>" +
+      v +
+      " served · Ordered on " +
+      served.filter(Boolean).length +
+      " of " +
+      history.length +
+      " Saturdays</small>",
+    "prepLine",
   );
 }
 function decisions(alerts = false) {
@@ -1386,6 +1514,176 @@ function todayCash() {
     )
   );
 }
+const signedValue = (v, k = 0) =>
+  (v < 0 ? "−" : v > 0 ? "+" : "") +
+  Math.abs(v).toLocaleString("en-KE", {
+    minimumFractionDigits: k,
+    maximumFractionDigits: k,
+  });
+function compareLine(label, values, cls = "") {
+  return (
+    '<div class="compareLine ' +
+    cls +
+    '"><span>' +
+    label +
+    "</span>" +
+    values.map((v) => "<span>" + v + "</span>").join("") +
+    "</div>"
+  );
+}
+function moneyComparison(a, sales, food, goal) {
+  const totals = (rows) => {
+    const sales = sum(rows, "sales"),
+      result = sum(rows, "net"),
+      tickets = sum(rows, "tickets");
+    return [sales, sales - result, result, tickets, sales / tickets];
+  };
+  const first = totals(D.days.slice(0, 30)),
+    last = totals(D.days.slice(30)),
+    net = sum(a, "net");
+  const axisMax = Math.max(Math.abs(first[2]), Math.abs(last[2]), 1) * 1.12;
+  const compare = [first, last]
+    .map((m, i) => {
+      const w = (Math.abs(m[2]) * 50) / axisMax;
+      return `<div class="monthly ${tone(m[2])}"><div class="flex"><span>${i ? "1–30 Oct" : "1–30 Sep"}</span><b>${signedValue(m[2], 2)}</b></div>
+ <svg aria-hidden="true" viewBox="0 0 100 12" preserveAspectRatio="none"><rect x="0" y="2" width="100" height="8" fill="#091c29"/><rect x="${m[2] < 0 ? 50 - w : 50}" y="2" width="${w}" height="8" fill="currentColor"/><path d="M50 0V12" stroke="white" stroke-width=".35"/></svg></div>`;
+    })
+    .join("");
+  const table = ["Sales", "Costs", "Result", "Tickets", "Avg. ticket"]
+    .map((name, j) => {
+      const renderValue = (v) => (j === 2 ? signedValue(v) : fmt(v, 0)),
+        delta = last[j] - first[j];
+      return compareLine(
+        name,
+        [
+          renderValue(first[j]),
+          renderValue(last[j]),
+          '<span class="' +
+            tone(j === 1 ? -delta : delta) +
+            '">' +
+            signedValue(delta) +
+            "</span>",
+        ],
+        j === 2 ? "total" : "",
+      );
+    })
+    .join("");
+  return pad(
+    hero(
+      wrap("moneyTop")(
+        wrap("outcome")(
+          tag("Operating " + (net < 0 ? "loss" : "profit") + " · KES"),
+          '<div class="value ' +
+            tone(net) +
+            '">' +
+            signedValue(net, 2) +
+            "</div>",
+          pct(net / sales) + " margin · " + sum(a, "tickets") + " tickets",
+          p("Includes a 15% demo reserve."),
+        ),
+        wrap("monthlyChart")(
+          wrap("flex")(
+            "<small>Loss</small><small>0</small><small>Profit</small>",
+          ),
+          compare,
+        ),
+      ),
+    ),
+    wrap("grid moneyGrid")(
+      box(
+        title("Why October fell behind"),
+        p(
+          "Sales fell faster than costs. The result dropped by " +
+            kes(Math.round(first[2] - last[2])) +
+            ".",
+        ),
+        compareLine("KES", ["Sep", "Oct", "Change"], "muted"),
+        table,
+        "<small>30 days each · Costs include the reserve · Rounded to KES</small>",
+      ),
+      box(
+        title(span()),
+        wrap("equation")(
+          ...[
+            ["Sales", fmt(sales, 0)],
+            ["Costs", fmt(sales - net, 0)],
+            ["Result", signedValue(net)],
+          ].map(
+            ([label, v], i) =>
+              "<div><small>" +
+              label +
+              '</small><b class="' +
+              (i === 2 ? tone(net) : "") +
+              '">' +
+              v +
+              "</b></div>",
+          ),
+        ),
+        row(
+          "Sales target",
+          pct(sales / goal),
+          kes(sales) + " of " + kes(goal),
+          goal > sales ? kes(goal - sales) + " to go" : "Reached",
+        ),
+        bar(sales, goal),
+        row(
+          "Ingredient cost",
+          pct(food / sales),
+          "Includes waste, staff meals and promotions",
+          "Target " + (100 - prefs.margin) + "%",
+        ),
+        link("Targets", "Adjust targets"),
+      ),
+    ),
+    box(
+      wrap("flex")(
+        title("Daily result"),
+        badge(a.filter((x) => x.net < 0).length + " loss days of " + a.length),
+      ),
+      p("Above zero is profit. Choose a day to see its figures."),
+      '<div id="dailyResult">' + profitBars(a) + "</div>",
+      link("Sales", "Daily sales & tickets"),
+    ),
+  );
+}
+function profitBars(a) {
+  const max = Math.max(...a.map((x) => Math.abs(x.net)), 1),
+    index = Math.max(0, a.indexOf(D.days[day])),
+    d = a[index];
+  const bars = a
+    .map((x, i) => {
+      const h = (Math.abs(x.net) * 48) / max,
+        label = dt(x.day) + " · " + kes(x.net);
+      return `<button data-result="${i}" aria-label="${label}" title="${label}" aria-pressed="${x === d}" class="${tone(x.net)}"><svg viewBox="0 0 10 100" preserveAspectRatio="none"><rect fill="currentColor" x="1" width="8" y="${x.net < 0 ? 50 : 50 - h}" height="${h}" rx="1"/></svg></button>`;
+    })
+    .join("");
+  return (
+    wrap("profitBars")(bars) +
+    wrap("flex")(
+      "<small>" +
+        dt(a[0].day) +
+        "</small><small>" +
+        dt(a.at(-1).day) +
+        "</small>",
+    ) +
+    wrap("dayReadout")(
+      '<button data-result="' +
+        ((index + a.length - 1) % a.length) +
+        '" aria-label="Previous day">‹</button>',
+      row(
+        dt(d.day),
+        signedValue(d.net, 2),
+        d.tickets + " tickets",
+        kes(d.sales) + " sales ›",
+        tone(d.net),
+        attr("inspect", D.days.indexOf(d)),
+      ),
+      '<button data-result="' +
+        ((index + 1) % a.length) +
+        '" aria-label="Next day">›</button>',
+    )
+  );
+}
 function moneyHub() {
   const a = days(),
     sales = sum(a, "sales"),
@@ -1406,36 +1704,9 @@ function moneyHub() {
     goal = sim.goal * (period ? 1 : 2);
   return (
     lead("Money", span(), tabs()) +
-    stats(
-      card("Till sales", kes(sales), sum(a, "tickets") + " tickets"),
-      card(
-        "Operating result",
-        kes(sum(a, "net")),
-        pct(sum(a, "net") / sales) + " margin",
-        tone(sum(a, "net")),
-      ),
-      card(
-        "Ingredients",
-        pct(food / sales),
-        "Target " + (100 - prefs.margin) + "% · includes waste",
-        tone((100 - prefs.margin) / 100 - food / sales),
-      ),
-    ) +
+    moneyComparison(a, sales, food, goal) +
     grid(
       pad(
-        box(
-          title("Sales by month"),
-          ...[D.days.slice(0, 30), D.days.slice(30)].map((m, i) =>
-            row(
-              i ? "October · 30 days" : "September",
-              kes(sum(m, "sales")),
-              sum(m, "tickets") + " tickets",
-              kes(sum(m, "net")) + " result",
-              tone(sum(m, "net")),
-            ),
-          ),
-          link("Sales", "Daily sales & tickets"),
-        ),
         box(
           title("Busiest hours"),
           p("By number of tickets · Nairobi time"),
@@ -1455,20 +1726,6 @@ function moneyHub() {
         ),
       ),
       pad(
-        hero(
-          tag("Sales target"),
-          title(pct(sales / goal) + " of " + kes(goal)),
-          bar(sales, goal),
-          p(
-            (goal > sales
-              ? kes(goal - sales) + " to go."
-              : kes(sales - goal) + " ahead.") +
-              " Based on a demo goal of " +
-              kes(sim.goal) +
-              " a month.",
-          ),
-          link("Targets", "Adjust targets"),
-        ),
         box(
           title("Where the money went"),
           statement(a),
@@ -1882,15 +2139,23 @@ function report() {
     grid(
       box(
         title("By trading day"),
+        p("Rounded to KES · Select a day for exact figures."),
+        compareLine("Day", ["Tickets", "Sales", "Result"], "muted"),
         a
           .map((x) =>
-            row(
-              dt(x.day),
-              kes(x.sales),
-              x.tickets + " tickets",
-              kes(x.net) + " result",
-              tone(x.net),
-              attr("inspect", D.days.indexOf(x)),
+            btn(
+              "inspect",
+              D.days.indexOf(x),
+              compareLine(dt(x.day), [
+                x.tickets,
+                fmt(x.sales, 0),
+                '<span class="' +
+                  tone(x.net) +
+                  '">' +
+                  signedValue(x.net) +
+                  "</span>",
+              ]),
+              "reportDay",
             ),
           )
           .join(""),
@@ -2576,8 +2841,25 @@ document.onclick = (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   let d = b.dataset;
+  if (d.risk) {
+    filter = d.risk;
+    render();
+    $("#query").scrollIntoView({ block: "center" });
+    return;
+  }
   if (d.go) {
     selectView(d.go);
+    return;
+  }
+  if (d.result != null) {
+    const a = days();
+    day = D.days.indexOf(a[+d.result]);
+    $("#dailyResult").innerHTML = profitBars(a);
+    const next = b.getAttribute("aria-label");
+    (next?.endsWith("day")
+      ? $("#dailyResult [aria-label='" + next + "']")
+      : $("#dailyResult [aria-pressed=true]")
+    ).focus({ preventScroll: true });
     return;
   }
   if (handle(d)) return;

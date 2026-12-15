@@ -336,9 +336,9 @@ def _detect_anomalies(daily_revenue):
 # ─────────────────────────────────────────────────────────────────────────────
 # 7-DAY FORECAST
 # ─────────────────────────────────────────────────────────────────────────────
-def _forecast_next_7(weekly_pattern, daily_revenue, trends):
+def _forecast_next_7(weekly_pattern, daily_revenue, trends, *, as_of=None):
     """Enhanced forecast with confidence intervals."""
-    today = utcnow()
+    today = as_of or utcnow()
     day_map = {p["day"]: p["avg_revenue"] for p in weekly_pattern}
 
     # Calculate daily variance for confidence intervals

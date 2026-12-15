@@ -1,3 +1,4 @@
+from aviary.routes import router as aviary_demo_router
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy import text
@@ -8,7 +9,7 @@ from database import get_db
 
 logger = logging.getLogger("health")
 
-router = APIRouter(
+health_routes = APIRouter(
     prefix="/health",
     tags=["health"],
     responses={404: {"description": "Not found"}},
@@ -29,13 +30,19 @@ def _check_db(db: Session) -> None:
         )
 
 
-@router.get("/", response_model=schemas.HealthOut)
+@health_routes.get("/", response_model=schemas.HealthOut)
 async def health_check(db: Session = Depends(get_db)):
     _check_db(db)
     return {"status": "ok", "message": "Service is healthy"}
 
 
-@router.get("/db", response_model=schemas.DbHealthOut)
+@health_routes.get("/db", response_model=schemas.DbHealthOut)
 async def db_health_check(db: Session = Depends(get_db)):
     _check_db(db)
     return {"status": "ok", "database": "connected"}
+
+
+# Public endpoints share a registration point, but no dependencies or prefixes.
+router = APIRouter()
+router.include_router(health_routes)
+router.include_router(aviary_demo_router)

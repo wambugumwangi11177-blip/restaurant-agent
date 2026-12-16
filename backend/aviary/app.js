@@ -1851,7 +1851,477 @@ function profitBars(a) {
     )
   );
 }
+let windowDays = 1,
+  forecastIndex = 0,
+  menuSort = "contribution";
+const moneyDates = () => D.days.slice(-windowDays);
+function moneyProfit(a) {
+  const sales = sum(a, "sales"),
+    net = sum(a, "net"),
+    prior = D.days.slice(-2 * windowDays, -windowDays),
+    change = net - sum(prior, "net");
+  return hero(
+    wrap("flex")(
+      tag(net < 0 ? "Operating loss" : "Operating profit"),
+      btn("ledger", "open", "Full P&L →", "textAction"),
+    ),
+    '<div class="moneyAmount ' +
+      tone(net) +
+      '"><span>KES</span> ' +
+      fmt(net) +
+      "</div>",
+    prior.length === windowDays
+      ? '<small><b class="' +
+          tone(change) +
+          '">' +
+          signedValue(change, 2) +
+          "</b> vs " +
+          (windowDays === 1
+            ? "yesterday"
+            : "previous " + windowDays + " days") +
+          "</small>"
+      : p("Entire 60-day sample"),
+    wrap("moneyStrip")(
+      ...[
+        ["Sales", fmt(sales)],
+        ["Costs + reserve", fmt(sales - net)],
+        ["Margin", pct(net / sales)],
+      ].map(([l, v]) => mini(l, "<b>" + v + "</b>")),
+    ),
+    p("Includes a 15% illustrative reserve."),
+  );
+}
+function drawerSummary() {
+  const dayIndex = D.days.length - 1,
+    counts = sim.cash[dayIndex],
+    delta = counts - cash(dayIndex);
+  const total = today().sales,
+    colors = ["#95efd6", "#99c6ff", "#c9bafd", "#ffc8af"];
+  const amounts = Object.entries(group(lines(dayIndex), "tender"))
+    .map(([name, a]) => [name, sum(a, "gross_till_kes")])
+    .sort(([x], [y]) => Number(y === "Cash") - Number(x === "Cash"));
+  let left = 0;
+  const track = amounts
+    .map(([, n], i) => {
+      let x = left;
+      left += n;
+      return `<rect x="${x}" width="${n}" height="10" fill="${colors[i % 4]}"/>`;
+    })
+    .join("");
+  return box(
+    wrap("flex")(title("Cash drawer"), badge(dt(today().day))),
+    p("Expected cash sales"),
+    '<div class="moneyAmount cashSum"><span>KES</span> ' +
+      fmt(cash(dayIndex)) +
+      "</div>",
+    `<svg class="payStrip" aria-hidden="true" viewBox="0 0 ${total} 10" preserveAspectRatio="none">${track}</svg>`,
+    wrap("payLabels")(
+      ...amounts.map(
+        ([k, n], i) =>
+          `<span><svg width="8" height="8"><circle cx="4" cy="4" r="4" fill="${colors[i % 4]}"/></svg> ${k} ${fmt(n)}</span>`,
+      ),
+    ),
+    wrap("flex")(
+      "<small>" +
+        (counts == null
+          ? "Awaiting count"
+          : delta === 0
+            ? "Balanced"
+            : kes(Math.abs(delta)) + (delta < 0 ? " short" : " over")) +
+        "</small>",
+      btn(
+        "drawer",
+        dayIndex,
+        counts == null ? "Count cash →" : "Check again →",
+        "primary",
+      ),
+    ),
+  );
+}
+function forecastWhy(x) {
+  const weekday = (d) => new Date(d + "T12:00Z").getUTCDay(),
+    a = D.days.filter((d) => weekday(d.day) === weekday(x.date)),
+    avg = sum(a, "sales") / a.length,
+    typical = sum(D.days, "sales") / D.days.length;
+  const growth =
+    sum(D.days.slice(-7), "sales") / sum(D.days.slice(-14, -7), "sales") - 1;
+  return (
+    p(
+      "The last " +
+        a.length +
+        " " +
+        x.day +
+        "s averaged " +
+        kes(avg) +
+        ", " +
+        pct(Math.abs(avg / typical - 1)) +
+        (avg >= typical ? " above" : " below") +
+        " a typical day.",
+    ) +
+    p(
+      "Sales " +
+        (growth >= 0 ? "rose " : "fell ") +
+        pct(Math.abs(growth)) +
+        " last week. The model uses 30% of that change, adjusting the estimate " +
+        (growth >= 0 ? "up " : "down ") +
+        pct(Math.abs(growth * 0.3)) +
+        ".",
+    )
+  );
+}
+function moneyForecast() {
+  const a = D.forecast,
+    x = a[forecastIndex],
+    peak = Math.max(...a.map((r) => r.predicted_revenue));
+  return wrap("forecastWrap")(
+    wrap("forecastColumns")(
+      ...a.map((r, i) => {
+        const h = (r.predicted_revenue * 98) / peak;
+        return `<button data-outlook="${i}" aria-pressed="${i === forecastIndex}" aria-label="${r.day}, ${kes(r.predicted_revenue)}">${fmt(r.predicted_revenue)}<svg viewBox="0 0 30 100" preserveAspectRatio="none"><rect width="30" height="${h}" y="${99 - h}" rx="3"/></svg>${r.day.slice(0, 3)}</button>`;
+      }),
+    ),
+    '<div aria-live="polite" class="forecastWhy">' +
+      tag(x.day + " · " + dt(x.date)) +
+      title(kes(x.predicted_revenue)) +
+      forecastWhy(x) +
+      p(
+        "Estimated range · " +
+          fmt(x.confidence_low) +
+          " – " +
+          fmt(x.confidence_high),
+      ) +
+      "</div>",
+  );
+}
+function rankedDishes() {
+  const from = moneyDates()[0].day,
+    items = new Map();
+  for (const t of D.till_lines) {
+    if (t.service_date < from) continue;
+    if (!items.has(t.sku))
+      items.set(t.sku, { sku: t.sku, sales: 0, units: 0, contribution: 0 });
+    const dish = items.get(t.sku);
+    dish.sales += +t.gross_till_kes;
+    dish.units += +t.paid_units;
+    dish.contribution += +t.gross_till_kes;
+  }
+  for (const t of D.production_batches)
+    if (t.service_date >= from && items.has(t.sku))
+      items.get(t.sku).contribution -= +t.ingredient_cost_kes;
+  return [...items.values()]
+    .filter((x) => x.units > 0)
+    .sort((x, y) => y[menuSort] - x[menuSort]);
+}
+function dishRows(limit) {
+  return (
+    rankedDishes()
+      .slice(0, limit)
+      .map((x) =>
+        row(
+          M[x.sku].offering,
+          menuSort === "units" ? x.units + " sold ›" : fmt(x[menuSort]) + " ›",
+          menuSort === "sales"
+            ? x.units + " sold · " + kes(x.contribution) + " contribution"
+            : (menuSort === "units" ? "" : x.units + " sold · ") +
+                kes(x.sales) +
+                " sales",
+          "",
+          x[menuSort] < 0 ? "down" : "",
+          attr("dish", x.sku),
+        ),
+      )
+      .join("") || p("No paid items in this period.")
+  );
+}
+function moneyTips() {
+  const invoices = due(),
+    owed = sum(invoices, "open_payable_kes"),
+    id = "tomato_p",
+    history = D.receiving
+      .filter((r) => r.ingredient_id === id && +r.accepted_qty > 0)
+      .sort((a, b) => a.received_date.localeCompare(b.received_date));
+  const previous = history.at(-2),
+    last = history.at(-1),
+    recipes = D.recipes.filter((x) => x.ingredient_id === id),
+    pizza = recipes.find((x) => x.sku === "F040");
+  const tips = [];
+  if (invoices.length) {
+    tips.push(
+      wrap("moneyTip")(
+        wrap("flex")(
+          title(
+            "Check " +
+              invoices.length +
+              (invoices.length === 1 ? " upcoming bill" : " upcoming bills"),
+          ),
+          badge(kes(owed)),
+        ),
+        p(
+          invoices
+            .slice(0, 2)
+            .map(
+              (x) =>
+                x.supplier +
+                " is due " +
+                kes(x.open_payable_kes) +
+                " on " +
+                dt(x.due_date) +
+                ". ",
+            )
+            .join("") +
+            (invoices.length > 2
+              ? "Another " +
+                (invoices.length - 2) +
+                " fall within your reminder window. "
+              : "") +
+            "Confirm what’s already paid, then set aside the unpaid balance before placing another order.",
+        ),
+        link("Bills", "Check cash after bills"),
+      ),
+    );
+  }
+  if (
+    previous &&
+    last &&
+    pizza &&
+    +last.supplier_price_kes > +previous.supplier_price_kes
+  ) {
+    const diff = last.supplier_price_kes - previous.supplier_price_kes,
+      impact = (diff * pizza.standard_raw_qty) / I[id].base_per_buy_unit;
+    tips.push(
+      wrap("moneyTip")(
+        wrap("flex")(
+          title("Review tomato passata"),
+          '<b class="down">+' +
+            pct(diff / previous.supplier_price_kes) +
+            "</b>",
+        ),
+        p(
+          "The last two deliveries cost " +
+            kes(previous.supplier_price_kes) +
+            " and " +
+            kes(last.supplier_price_kes) +
+            " per kg. " +
+            recipes.length +
+            " recipes use it.",
+        ),
+        p(
+          "At the new price, each Margarita pizza would cost " +
+            kes(impact) +
+            " more to make. Ask " +
+            S[id].supplier +
+            " for a fresh quote before changing menu prices.",
+        ),
+        btn(
+          "evidence",
+          "passata",
+          "See deliveries and affected dishes →",
+          "link",
+        ),
+      ),
+    );
+  }
+  return box(
+    wrap("flex")(title("Suggestions"), badge("As of " + dt(today().day))),
+    tips.join("") || p("No upcoming bills or passata increases to review."),
+    details(
+      "Test a pizza price",
+      p(
+        "Compare the selling price with the recipe cost. This won’t change your menu.",
+      ) + btn("sku", "F040", "Open price simulator →", "link"),
+    ),
+  );
+}
 function moneyHub() {
+  const a = moneyDates();
+  return (
+    lead(
+      "Money",
+      (windowDays === 1 ? "Friday, " : dt(a[0].day) + " – ") +
+        dt(today().day) +
+        " 2026 · KES",
+      wrap("tabs moneyPeriods")(
+        ...[1, 7, 30, 60].map((n) =>
+          btn(
+            "window",
+            n,
+            n === 1 ? "Today" : n + " days",
+            windowDays === n ? "active" : "",
+          ),
+        ),
+      ),
+    ) +
+    wrap("stack moneyMain")(
+      grid(moneyProfit(a), drawerSummary()),
+      box(
+        wrap("flex")(
+          title("Revenue forecast"),
+          btn("go", "Forecast", "Full forecast →", "textAction"),
+        ),
+        p(
+          dt(D.forecast[0].date) +
+            " – " +
+            dt(D.forecast.at(-1).date) +
+            " · Choose a day to see why",
+        ),
+        '<div id="moneyForecast">' + moneyForecast() + "</div>",
+      ),
+      grid(
+        box(
+          wrap("flex")(
+            title("Dish performance"),
+            selectField(
+              "rank",
+              ["Contribution", "Sales", "Units"],
+              menuSort[0].toUpperCase() + menuSort.slice(1),
+            ).replace('aria-label="rank"', 'aria-label="Rank dishes"'),
+          ),
+          p(
+            "Contribution is sales less batch ingredients, before fees and overhead.",
+          ),
+          '<div id="dishRank">' + dishRows(4) + "</div>",
+          btn("alldishes", 1, "All menu items sold →", "link"),
+        ),
+        moneyTips(),
+      ),
+      box(
+        title("Money tools"),
+        chips(
+          go("Sales", "Sales & tickets"),
+          go("Statement", "P&L history"),
+          go("Dishes", "Menu analysis"),
+          go("Pricing", "Pricing"),
+          go("Prices", "Supplier prices"),
+          go("Waste"),
+          go("Targets"),
+        ),
+      ),
+      details("Monthly comparisons, targets and busiest hours", moneyHistory()),
+    )
+  );
+}
+function moneyClick(d) {
+  if (d.window) {
+    windowDays = +d.window;
+    render();
+    return true;
+  }
+  if (d.ledger) {
+    const a = moneyDates();
+    openPane(
+      tag(dt(a[0].day) + " – " + dt(today().day) + " · KES") +
+        title("Profit & loss") +
+        statement(a) +
+        details(
+          "Daily results",
+          a
+            .map((x) =>
+              row(
+                dt(x.day),
+                kes(x.net),
+                kes(x.sales) + " sales",
+                "View ›",
+                tone(x.net),
+                attr("inspect", D.days.indexOf(x)),
+              ),
+            )
+            .join(""),
+        ),
+    );
+    return true;
+  }
+  if (d.outlook != null) {
+    forecastIndex = +d.outlook;
+    $("#moneyForecast").innerHTML = moneyForecast();
+    $("#moneyForecast [aria-pressed=true]").focus({ preventScroll: true });
+    return true;
+  }
+  if (d.alldishes) {
+    openPane(
+      title("All menu items sold") +
+        p(
+          windowDays +
+            " day" +
+            (windowDays === 1 ? "" : "s") +
+            " · Ranked by " +
+            menuSort,
+        ) +
+        dishRows(),
+    );
+    return true;
+  }
+  if (d.dish) {
+    const x = rankedDishes().find((t) => t.sku === d.dish);
+    openPane(
+      tag(windowDays === 1 ? "Today" : "Last " + windowDays + " days") +
+        title(M[x.sku].offering) +
+        row("Sales", kes(x.sales), x.units + " paid units") +
+        row(
+          "Batch ingredients",
+          kes(x.sales - x.contribution),
+          "Includes free and unsold portions",
+        ) +
+        row(
+          "Contribution",
+          kes(x.contribution),
+          "Before fees and overhead",
+          "",
+          tone(x.contribution),
+        ) +
+        chips(
+          btn("sku", x.sku, "Recipe & price"),
+          btn("alldishes", 1, "All items"),
+        ),
+    );
+    return true;
+  }
+  if (d.evidence === "passata") {
+    const id = "tomato_p",
+      a = D.receiving
+        .filter((x) => x.ingredient_id === id && +x.accepted_qty > 0)
+        .sort((x, y) => x.received_date.localeCompare(y.received_date))
+        .slice(-2);
+    openPane(
+      tag(S[id].supplier) +
+        title("Tomato passata") +
+        a
+          .map((x) =>
+            row(
+              dt(x.received_date),
+              kes(x.supplier_price_kes) + " / kg",
+              x.supplier_invoice_id,
+            ),
+          )
+          .join("") +
+        p(
+          "Estimated extra ingredient cost per serving if you buy at the latest price. Select a dish to check its recipe.",
+        ) +
+        D.recipes
+          .filter((r) => r.ingredient_id === id)
+          .map((r) =>
+            row(
+              M[r.sku].offering,
+              "+" +
+                kes(
+                  ((a[1].supplier_price_kes - a[0].supplier_price_kes) *
+                    r.standard_raw_qty) /
+                    I[id].base_per_buy_unit,
+                ),
+              fmt(r.standard_raw_qty) + " g",
+              "Recipe ›",
+              "down",
+              attr("sku", r.sku),
+            ),
+          )
+          .join("") +
+        btn("item", id, "Full price history →", "link"),
+    );
+    return true;
+  }
+  return false;
+}
+
+function moneyHistory() {
   const a = days(),
     sales = sum(a, "sales"),
     food = ["food", "staff", "waste", "spoil", "promo"].reduce(
@@ -1870,7 +2340,7 @@ function moneyHub() {
       .sort((a, b) => b[1] - a[1]),
     goal = sim.goal * (period ? 1 : 2);
   return (
-    lead("Money", span(), tabs()) +
+    lead("History", span(), tabs()) +
     moneyComparison(a, sales, food, goal) +
     grid(
       pad(
@@ -2767,6 +3237,12 @@ function selectView(name, back = false) {
   if (view === "Ask OS") {
     let q = $("#askInput")?.value.toLowerCase() || "";
     period = q.includes("sep") ? 1 : q.includes("oct") ? 2 : 0;
+    if (name === "Money" && period === 1) {
+      name = "Statement";
+      history.replaceState({ page: name }, "", "#Statement");
+    }
+    if (name === "Money")
+      windowDays = period === 2 ? 30 : q.includes("today") ? 1 : 60;
     scope = q.includes("yesterday") ? 58 : 59;
   }
   if (name === "Handovers") {
@@ -3068,6 +3544,11 @@ document.oninput = (e) => {
   }
 };
 document.onchange = (e) => {
+  if (e.target.id === "rank") {
+    menuSort = e.target.value.toLowerCase();
+    $("#dishRank").innerHTML = dishRows(4);
+    return;
+  }
   if (e.target.id === "scope") {
     scope = +e.target.value;
     render();
@@ -3083,6 +3564,7 @@ document.onclick = (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   let d = b.dataset;
+  if (moneyClick(d)) return;
   if (d.risk) {
     filter = d.risk;
     render();
@@ -3160,7 +3642,7 @@ document.onclick = (e) => {
   if (d.inspect != null) {
     day = +d.inspect;
     if (!days().includes(D.days[day])) period = 0;
-    render();
+    if (view !== "Money") render();
     openPane(daily());
     return;
   }
@@ -3169,6 +3651,7 @@ document.onclick = (e) => {
     openPane(
       title(x.day + " · " + dt(x.date)) +
         row("Expected sales", kes(x.predicted_revenue)) +
+        forecastWhy(x) +
         p(
           "Illustrative range " +
             kes(x.confidence_low) +
@@ -3218,6 +3701,14 @@ document.onclick = (e) => {
   else if (d.filter) filter = d.filter;
   else if (d.ask != null) question = +d.ask;
   else return;
+  if (d.period != null && view === "Money") {
+    const historyPanel = b.closest("details");
+    historyPanel.innerHTML =
+      "<summary>Monthly comparisons, targets and busiest hours</summary>" +
+      moneyHistory();
+    historyPanel.querySelector(".tabs .active").focus({ preventScroll: true });
+    return;
+  }
   render();
 };
 fetch("/aviary/data")

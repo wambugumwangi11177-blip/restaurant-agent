@@ -1020,16 +1020,7 @@ article > .stack + .grid {
 }
 /* Owner workspace */
 body {
-  --ink: #182f28;
-  --mint: #11654d;
-  --muted: #54685f;
-  --coral: #ae421f;
-  --line: #dbe2da;
-  color: var(--ink);
-  color-scheme: light;
-  background:
-    radial-gradient(ellipse at top right, #e0ede4, transparent 52%), #f6f6ef;
-  background-attachment: fixed;
+  --ink: #f1f9fc;
   font:
     15px/1.45 "Inter",
     system-ui,
@@ -1040,9 +1031,9 @@ aside {
   inset: 0 auto 0 0;
   width: 202px;
   border-radius: 0;
-  border: none;
+  border-right: 1px solid var(--line);
   transform: none;
-  background: #123d34;
+  background: #10233099;
   padding: 28px 15px;
   box-shadow: none;
   color: white;
@@ -1055,18 +1046,18 @@ aside .logo,
   gap: 8px;
   font: 32px Georgia;
   letter-spacing: -1.2px;
-  color: #fffcf1;
+  color: #f1f9fc;
 }
 .logo svg,
 .brand svg {
-  color: #d7eb86;
+  color: var(--mint);
 }
 aside footer {
   display: block;
-  color: #eff4e7;
+  color: #e9f6ff;
 }
 aside footer small {
-  color: #b4cac0;
+  color: var(--muted);
   letter-spacing: 2px;
   font-size: 10px;
 }
@@ -1083,7 +1074,7 @@ nav button {
   min-height: 44px;
   padding: 9px 14px;
   gap: 13px;
-  color: #dfede3;
+  color: #dae8f1;
   font-size: 14px;
   border-radius: 9px;
   font-weight: 500;
@@ -1099,8 +1090,8 @@ nav button:hover {
   background: #ffffff12;
 }
 nav button.active {
-  background: #d7eb86;
-  color: #183c2f;
+  background: var(--mint);
+  color: #143531;
   font-weight: 650;
 }
 nav button:nth-child(3) svg,
@@ -1138,7 +1129,7 @@ header .brand {
 .controls button,
 .controls button:last-child,
 form button {
-  background: #fff;
+  background: #ffffff10;
   color: var(--ink);
   border: 1px solid var(--line);
   height: 40px;
@@ -1163,26 +1154,26 @@ dialog,
 .tabs,
 .priority,
 .queue,
-.insight {
-  background: #ffffffd9;
+.insight,
+.service {
+  background: linear-gradient(125deg, #d7f7ff10, #a5cdf906);
   border: 1px solid var(--line);
-  box-shadow: 0 3px 9px #132e2404;
+  box-shadow:
+    inset 0 1px 0 #ffffff10,
+    0 16px 42px #0001;
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
   border-radius: 17px;
 }
 dialog {
-  background: #fffefa;
+  background: linear-gradient(140deg, #183639f5, #192439f7);
 }
 .tabs {
   border-radius: 30px;
 }
 .hero,
-.notice,
-.badge,
-.detail,
-.dayReadout,
-.equation,
-.prepStrip span {
-  background: #e7f0e6;
+.service {
+  background: linear-gradient(120deg, #51d6bb24, #6caff511);
 }
 .card h2,
 .queue h2,
@@ -1194,24 +1185,12 @@ dialog {
 .card .value {
   font-weight: 650;
 }
-.chips button,
-input,
-select {
-  background: white;
-  border-color: #ccd8cf;
+.chips .primary {
+  background: var(--mint);
+  color: #092a2a;
 }
-.chips button:hover,
-.chips .active,
-.primary,
-.primary:hover,
-.chips .primary,
-.tabs .active {
-  color: white;
-  background: #135341;
-}
-.primary:hover,
-.chips button.primary:hover {
-  background: #0d382e;
+.chips .primary:hover {
+  background: #bbf8e5;
 }
 .primary:disabled {
   opacity: 0.55;
@@ -1220,49 +1199,12 @@ select {
 .tabs button {
   min-height: 36px;
 }
-.mini b,
-.monthly span,
-.row:hover,
-.prepStrip span.up {
-  color: var(--ink);
-}
 .row:hover,
 .reportDay:hover,
 .rangeLine:hover,
 .prepLine:hover,
-.inventoryLine:hover,
-.prepStrip .up {
-  background: #e5f1e9;
-}
-.monthly rect:first-child {
-  fill: #d2dfd6;
-}
-.monthly path {
-  stroke: #273d34;
-}
-.rangeLine rect:first-child {
-  fill: #dfe7e2;
-}
-.rangeLine rect:nth-child(2) {
-  fill: #90c7b3;
-}
-.rangeLine path {
-  stroke: #144330;
-}
-.plot svg {
-  fill: #428870;
-}
-.plot .loss {
-  fill: #c9623e;
-}
-.plot button:hover svg,
-.plot .selected svg {
-  fill: #193f39;
-}
-.profitBars button[aria-pressed="true"],
-.profitBars button:hover {
-  background: #16372812;
-  outline: 1px solid #16483799;
+.inventoryLine:hover {
+  background: #ffffff09;
 }
 .briefHead,
 .tradeHead,
@@ -1308,16 +1250,11 @@ select {
   min-width: 0;
 }
 .service {
-  background:
-    radial-gradient(ellipse at top right, #306952, transparent 70%), #103e34;
-  color: #fcfff3;
+  color: var(--ink);
   border-radius: 18px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  --mint: #d9ef91;
-  --muted: #c1d8cd;
-  --coral: #ffb49b;
   --line: #ffffff35;
 }
 .tradeHead {
@@ -1336,7 +1273,7 @@ select {
 .headline span {
   font: 500 16px system-ui;
   letter-spacing: 0.01em;
-  color: #d1e1da;
+  color: var(--muted);
 }
 .tradeBody {
   display: flex;
@@ -1366,11 +1303,11 @@ select {
   min-width: 0;
   flex: 1;
   font-size: 11px;
-  color: #afd1bf;
+  color: #9bbfd7;
 }
 .trend button span {
   font-size: clamp(9px, 0.76vw, 12px);
-  color: #e3f2e7;
+  color: #dfebfa;
 }
 .trend button[aria-pressed="true"],
 .trend button:hover,
@@ -1399,8 +1336,8 @@ select {
 .priority strong {
   font-size: 12px;
   font-weight: 600;
-  background: #fbe8d9;
-  color: #963b1d;
+  background: #ffae971c;
+  color: var(--coral);
   border-radius: 25px;
   padding: 5px 10px;
 }
@@ -1443,7 +1380,7 @@ select {
   margin: 3px 0;
 }
 .insight {
-  background: linear-gradient(130deg, #edf3ce, #f7f8e9);
+  background: linear-gradient(130deg, #679fd524, #a4c0ff09);
 }
 .insight h2 {
   font: clamp(25px, 2.3vw, 36px)/1.16 Georgia;
@@ -1493,7 +1430,7 @@ select {
     transform: none;
     width: 100%;
     padding: 5px 8px calc(6px + env(safe-area-inset-bottom));
-    background: #133e35f7;
+    background: #10232ce8;
     box-shadow: 0 -4px 20px #1734291a;
     overflow: visible;
   }
@@ -1529,7 +1466,7 @@ select {
     border: 0;
   }
   header .brand svg {
-    color: #13644d;
+    color: var(--mint);
   }
 }
 @media (max-width: 760px) {

@@ -63,7 +63,19 @@ function save() {
     localStorage.setItem("aviary-v1", JSON.stringify(prefs));
   } catch {}
 }
-const pages = ["Home", "Money", "Ask OS", "Stock", "More"],
+const pages = [
+    "Home",
+    "Money",
+    "Stock",
+    "Prep",
+    "More",
+    "Orders",
+    "Forecast",
+    "Reports",
+    "Ask OS",
+    "Team",
+    "Settings",
+  ],
   icons = [
     "M3 10 12 3 21 10V21H15V14H9V21H3Z",
     "M3 6H21V20H3ZM3 6 17 3V6M21 11H14V15H21",
@@ -443,6 +455,38 @@ function pricing() {
     )
   );
 }
+function portionCheck(n) {
+  const lines = D.recipes.filter((r) => r.sku === sku);
+  if (!Number.isInteger(n) || n < 1 || n > 500)
+    return p("Use 1 to 500 whole portions.");
+  if (!lines.length) return p("No recipe quantities recorded.");
+  const rows = lines.map((r) => {
+    const x = S[r.ingredient_id],
+      qty = +r.standard_raw_qty * n,
+      known = x && x.recipe_unit === r.unit;
+    const gap = known ? qty - x.qty : null;
+    return row(
+      I[r.ingredient_id].ingredient,
+      fmt(qty) + " " + r.unit,
+      fmt(+r.standard_prepared_qty * n) + " " + r.unit + " prepared",
+      !known
+        ? "Check count"
+        : gap > 0
+          ? fmt(gap) + " " + r.unit + " short"
+          : "In stock",
+      !known || gap > 0 ? "down" : "up",
+    );
+  });
+  return (
+    p("Raw amounts compared with closing stock for this dish alone.") +
+    rows.join("") +
+    link("Stock", "Review stock")
+  );
+}
+const portionControl = () =>
+  '<label>Plan portions<input id="portions" type="number" required min="1" max="500" step="1" value="1"></label><div id="portionList" aria-live="polite">' +
+  portionCheck(1) +
+  "</div>";
 function recipe() {
   let m = M[sku],
     c = +m.standard_food_kes,
@@ -450,6 +494,7 @@ function recipe() {
   return (
     tag(m.source_doc + " · p. " + m.source_page + " · " + sku) +
     title(m.offering) +
+    (view === "Prep" ? portionControl() : "") +
     row("Printed price", price ? kes(price) : "Unpriced") +
     row("Standard recipe", kes(c)) +
     row("60-day till sales", kes(m.gross), m.sold + " paid units") +
@@ -473,18 +518,7 @@ function recipe() {
     p(
       "Tests the price against standard ingredients only. Your menu stays unchanged.",
     ) +
-    "<h3>Recipe for one order</h3>" +
-    D.recipes
-      .filter((r) => r.sku === sku)
-      .map((r) =>
-        row(
-          I[r.ingredient_id].ingredient,
-          fmt(r.standard_prepared_qty) + " " + r.unit,
-          "Before prep",
-          fmt(r.standard_raw_qty) + " " + r.unit,
-        ),
-      )
-      .join("")
+    (view === "Prep" ? "" : portionControl())
   );
 }
 function priceCheck() {
@@ -698,7 +732,7 @@ function prep() {
       box(
         title("Most requested on Saturdays"),
         p(
-          "Units per Saturday, oldest to newest. Includes free items. Select a dish for its recipe.",
+          "Units per Saturday, oldest to newest. Includes free items. Select a dish to check ingredients for any number of portions.",
         ),
         a
           .map(([k, v]) =>
@@ -990,7 +1024,10 @@ function askPage() {
   ];
   let x = qs[question];
   return (
-    lead("Ask OS", "Search the records · Live AI offline") +
+    lead(
+      "Ask Aviary",
+      "Answers calculated from 60 days of records · AI offline",
+    ) +
     box(
       '<label>Try a dish, ingredient, cash, waste or profit<input id="askInput" maxlength="120" placeholder="What was October profit?"></label>',
       action("ask", "Find answer"),
@@ -1190,85 +1227,238 @@ const pending = () => tasks().filter((x) => !sim.decisions[x[0]]),
       ),
     ) +
     (sim.decisions[x[0]] ? p("Status · " + sim.decisions[x[0]]) : "");
+const toolNames = {
+  Home: "Home",
+  Money: "Money",
+  Stock: "Stock",
+  Prep: "Kitchen prep",
+  Sales: "Sales & tickets",
+  Statement: "Profit and loss",
+  Orders: "Supplier orders",
+  Pricing: "Recipes & pricing",
+  Dishes: "Menu performance",
+  Targets: "Stock and margin targets",
+  Forecast: "Sales forecast",
+  Reports: "Reports",
+  Cash: "Cash drawer",
+  Handovers: "Kitchen handovers",
+  Bills: "Cash after bills",
+  Prices: "Supplier prices",
+  Usage: "Ingredient use",
+  Checks: "Stock checks",
+  Deliveries: "Supplier reliability",
+  Suppliers: "Supplier invoices",
+  Waste: "Waste",
+  Activity: "Team activity",
+  Team: "Team",
+  Schedule: "Schedule",
+  Alerts: "Alerts",
+  Approvals: "Decisions",
+  Settings: "Settings",
+  More: "All tools",
+  "Ask OS": "Ask Aviary",
+  Staff: "Staff access",
+  Restaurant: "Restaurant",
+  Rules: "Rules",
+  Language: "Language",
+  Connections: "Connections",
+  Notifications: "Notifications",
+  "Report settings": "Report settings",
+  Import: "Data import",
+  Help: "Help",
+  Till: "Till",
+};
+const glyph = (path) =>
+  '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
+  path +
+  '"/></svg>';
+const findIcon = glyph("M18 10a8 8 0 1 1-16 0a8 8 0 1 1 16 0M16 16l6 6");
+const bird =
+  '<svg aria-hidden="true" width="34" height="35" viewBox="0 0 40 40" fill="currentColor"><path d="M2 6Q14 7 22 20Q24 9 34 12L40 16L32 16Q30 25 18 29L3 36L12 26Q19 24 23 22Q11 25 2 6"/><path d="M10 3Q24 5 22 16Z" opacity=".55"/></svg>';
+let selectedDay = 59,
+  periodOverride;
+function trading() {
+  const d = D.days[selectedDay],
+    prior = D.days[selectedDay - 1],
+    diff = d.sales - prior.sales;
+  const a = D.days.slice(-7),
+    max = Math.max(...a.map((x) => x.sales));
+  return `<div class="tradeHead"><span>${selectedDay === 59 ? "Today's sales" : "Sales · " + dt(d.day)}</span><button data-inspect="${selectedDay}">View statement ↗</button></div>
+ <div class="tradeBody"><div><div class="headline"><span>KES</span> ${fmt(d.sales)}</div>
+ <div class="delta"><b class="${tone(diff)}">${diff >= 0 ? "↗" : "↘"} ${pct(Math.abs(diff / prior.sales))}</b> vs ${dt(prior.day)}</div>
+ <small>${kes(prior.sales)} on ${dt(prior.day)}</small></div>
+ <div class="trend">${a.map((x, i) => `<button data-trade="${53 + i}" aria-pressed="${selectedDay === i + 53}" aria-label="${dt(x.day)} sales ${kes(x.sales)}"><span>${fmt(x.sales, 0)}</span><svg viewBox="0 0 32 80" preserveAspectRatio="none"><rect x="1" width="30" height="${(78 * x.sales) / max}" y="${79 - (78 * x.sales) / max}" rx="4" fill="currentColor"/></svg>${["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"][i]}</button>`).join("")}</div></div>
+ <div class="reading">${[
+   ["Result", signedValue(d.net, 2), tone(d.net)],
+   ["Tickets", d.tickets, ""],
+   ["Cash due", fmt(cash(selectedDay)), ""],
+ ]
+   .map(
+     ([k, v, c]) =>
+       `<button data-${k === "Cash due" ? "drawer" : "inspect"}="${selectedDay}"><small>${k === "Cash due" ? "Cash expected" : k === "Result" ? "Operating result" : k}</small><b class="${c}">${v}</b></button>`,
+   )
+   .join("")}</div>`;
+}
+function shortage() {
+  return shopping()
+    .filter((x) => x.qty <= 0)
+    .map((x) => {
+      const step = +x.order_increment || 1 / x.base_per_buy_unit;
+      const packs = Math.ceil(
+        (target(x) - x.qty) / x.base_per_buy_unit / step - 1e-9,
+      );
+      const last = D.receiving
+        .filter((r) => r.ingredient_id === x.item_id)
+        .at(-1);
+      return {
+        ...x,
+        step,
+        packs,
+        price: last ? step * Number(last.supplier_price_kes) : null,
+      };
+    });
+}
+const draftKey = (xs) => JSON.stringify(xs.map((x) => [x.item_id, x.packs]));
+function urgent() {
+  const xs = shortage(),
+    suppliers = [...new Set(xs.map((x) => x.supplier))],
+    saved = xs.length && sim.draft?.key === draftKey(xs);
+  if (!xs.length)
+    return box(
+      title("Stock review"),
+      p(shopping().length + " below target"),
+      link("Orders", "Check quantities"),
+    );
+  const price = xs.every((x) => x.price !== null)
+    ? xs.reduce((s, x) => s + x.price * x.packs, 0)
+    : null;
+  return `<div class="priority"><div class="flex"><span class="kicker">${saved ? "Draft saved" : "Before the next shift"}</span><strong>${xs.length} out of stock</strong></div>
+ <h2>${saved ? "Review your draft" : "Restock " + xs.length + " items"}</h2><p>${suppliers.join(" · ")}</p>
+ <div class="stockNames">${xs.map((x, i) => btn("item", x.item_id, "<span>" + x.ingredient + "</span><b>" + (saved ? Number(sim.draft.counts[i]) : x.packs) + " × " + fmt(x.step * +x.base_per_buy_unit) + " " + x.recipe_unit + "</b>")).join("")}</div>
+ <div class="flex"><div><small>${saved ? "Draft estimate" : "Suggested total"}</small><b>${price == null ? "Check prices" : kes(saved ? sim.draft.total : price)}</b></div>
+ ${btn("draft", "open", saved ? "View draft →" : "Review order →", "primary")}</div></div>`;
+}
+function draftSheet() {
+  const xs = shortage(),
+    saved = sim.draft?.key === draftKey(xs) ? sim.draft : null;
+  openPane(
+    tag("Demo · Nothing is sent") +
+      title("Restock essentials") +
+      p(
+        "Rounded up to full packs using your stock targets and last purchase prices.",
+      ) +
+      xs
+        .map(
+          (x, i) =>
+            `<div class="draftLine"><div><b>${x.ingredient}</b><small>${x.supplier} · ${x.cycle}-day cycle</small><small>Target ${fmt(target(x))} ${x.recipe_unit} · ${fmt(x.step * x.base_per_buy_unit)} ${x.recipe_unit} per pack</small><small>${x.price == null ? "Missing price" : kes(x.price) + " per pack"}</small></div><label>Packs<input min="0" max="999" step="1" required type="number" aria-label="${escapeText(x.ingredient)} packs" data-pack="${i}" value="${saved?.counts[i] ?? x.packs}"></label></div>`,
+        )
+        .join("") +
+      '<div id="draftTotal" aria-live="polite"></div>' +
+      chips(
+        btn("draft", "save", "Save draft", "primary"),
+        btn("draft", "reset", "Reset quantities"),
+        go("Orders", "All shortages"),
+      ) +
+      p("Saved in this browser only. No orders or stock counts change."),
+  );
+  draftTotal();
+}
+function draftTotal(saveDraft = false) {
+  const xs = shortage(),
+    fields = [...pane.querySelectorAll("[data-pack]")],
+    counts = fields.map((e) => e.valueAsNumber);
+  const enabled =
+    fields.every((e) => e.validity.valid) &&
+    counts.some((n) => n > 0) &&
+    xs.every((x, i) => !counts[i] || x.price != null);
+  const total = xs.reduce((s, x, i) => s + counts[i] * x.price, 0);
+  const n = xs.filter((x, i) => counts[i] < x.packs).length;
+  $("#draftTotal").innerHTML = enabled
+    ? row(
+        "Estimated order",
+        kes(total),
+        n ? n + " below target after delivery" : "All targets covered",
+      )
+    : p("Enter whole packs and include at least one priced item.");
+  pane.querySelector('[data-draft="save"]').disabled = !enabled;
+  if (saveDraft && enabled) {
+    sim.draft = { counts, total, key: draftKey(xs) };
+    record("Saved restock draft · " + kes(total));
+    modal.close();
+    render();
+  }
+}
 function dashboard() {
   const d = today(),
-    prev = D.days.at(-2),
-    diff = d.sales - prev.sales,
+    a = D.days.slice(-7),
+    week = sum(a, "net"),
     need = pending(),
     wait = waiting();
-  return pad(
-    hero(
-      wrap("flex")(tag("Today · " + dt(d.day)), badge("Demo day")),
-      wrap("bigline")(
-        '<div><h3>Today’s sales</h3><div class="value">' +
-          kes(d.sales) +
-          '</div><span class="' +
-          tone(diff) +
-          '">' +
-          (diff >= 0 ? "↑ " : "↓ ") +
-          pct(Math.abs(diff / prev.sales)) +
-          " vs yesterday</span><small>Yesterday · " +
-          kes(prev.sales) +
-          "</small></div>",
-        weekSales(D.days.slice(-7)),
-      ),
-      wrap("summary")(
-        mini("Tickets", "<b>" + d.tickets + "</b>"),
-        mini("Cash expected", "<b>" + kes(cash(59)) + "</b>"),
-        mini(
-          "Operating result",
-          '<b class="' + tone(d.net) + '">' + kes(d.net) + "</b>",
-        ),
-      ),
-      wrap("flex")(
-        btn("inspect", 59, "View today’s statement →", "link"),
-        link("Sales", "See 60 days"),
-      ),
-    ),
+  const activities = need.filter((x) => x[0] !== "order");
+  return (
+    `<div class="briefHead"><div><div class="kicker">Service overview</div><h1>Friday, 30 October</h1></div>${btn("go", "Reports", "View reports ↗", "reportLink")}</div>
+ <div class="workbench"><div class="service" id="service">${trading()}</div>${urgent()}
+ <div class="insight">${tag("This week · 24–30 Oct") + title("A profitable Friday, a loss for the week") + p("Today added " + kes(d.net) + ". Across seven days, " + kes(sum(a, "sales")) + " in sales left a " + kes(-week) + " loss after costs and the demo reserve.") + btn("lastweek", 1, "See the seven days →", "link")}</div>
+ <div class="queue">${title("Shift checks") + activities.map((x) => row({ cash: "Count the drawer", bills: "Check upcoming bills", price: "Review a price rise" }[x[0]], "›", x[2], "", "up", attr("go", x[3]))).join("") + link("Approvals", "All decisions · " + need.length + " open")}</div></div>` +
     grid(
-      pad(
-        box(
-          wrap("flex")(title("Needs you"), badge(need.length + " open")),
-          need.map(taskRow).join("") ||
-            empty("All caught up. Review prior decisions under Approvals."),
-          link("Approvals", "All decisions"),
+      box(
+        title("Tomorrow’s shift"),
+        row(
+          "Saturday sales estimate",
+          kes(D.forecast[0].predicted_revenue),
+          "31 Oct",
+          "Forecast ›",
+          "up",
+          attr("go", "Forecast"),
         ),
-        box(
-          title("Waiting on others"),
-          wait.map(taskRow).join("") ||
-            empty(
-              "No tasks assigned. Choose “Review with team” on a decision to move it here.",
-            ),
-        ),
+        jump("Prep", "Plan Saturday prep", "Compare earlier Saturdays"),
+        jump("Handovers", "Kitchen handovers"),
       ),
-      pad(
-        box(
-          title("Done today"),
-          jump("Activity", d.tickets + " tickets recorded", "From the till"),
-          jump(
-            "Handovers",
-            D.production_batches.filter((x) => x.service_date === d.day)
-              .length + " batches prepared",
-            "Review ingredient transfers",
-          ),
-          sim.notes
-            .slice(0, 3)
-            .map((t) => row(escapeText(t), "✓", "Demo action", "", "up"))
-            .join(""),
-          link("Activity", "See activity"),
+      box(
+        title("Shift record"),
+        jump("Activity", d.tickets + " tickets recorded", "Today’s activity"),
+        jump(
+          "Handovers",
+          D.production_batches.filter((x) => x.service_date === d.day).length +
+            " batches prepared",
         ),
-        box(
-          title("Next shift"),
-          jump("Prep", "Saturday prep", "Based on earlier Saturdays"),
-          jump(
-            "Forecast",
-            "Expected sales",
-            kes(D.forecast[0].predicted_revenue) + " tomorrow",
-          ),
-        ),
+        jump("Approvals", wait.length + " waiting on others"),
       ),
-    ),
+    )
   );
+}
+function lookup(q) {
+  const needle = q.toLowerCase().trim(),
+    has = (s) => s.toLowerCase().includes(needle);
+  const tools = Object.entries(toolNames)
+    .filter(([id, label]) => has(id + " " + label))
+    .map(([id, label]) => jump(id, label));
+  const food = needle
+    ? D.menu
+        .filter((x) => has(x.offering))
+        .slice(0, 8)
+        .map((x) =>
+          row(x.offering, "Recipe ›", x.section, "", "up", attr("sku", x.sku)),
+        )
+    : [];
+  const stock = needle
+    ? D.stock
+        .filter((x) => has(x.ingredient + " " + x.supplier))
+        .slice(0, 12)
+        .map((x) =>
+          row(
+            x.ingredient,
+            fmt(x.qty) + " " + x.recipe_unit,
+            x.supplier,
+            "",
+            "up",
+            attr("item", x.item_id),
+          ),
+        )
+    : [];
+  $("#lookupResults").innerHTML =
+    [...tools, ...stock, ...food].join("") ||
+    p("No matches. Try a dish, an ingredient or a tool.");
 }
 function stockRisk(x) {
   if (x.qty >= target(x)) return "On target";
@@ -1353,29 +1543,6 @@ function inventoryLine(x) {
           "-day delivery cycle</small>"
         : ""),
     "inventoryLine",
-  );
-}
-function weekSales(a) {
-  const max = Math.max(...a.map((x) => x.sales), 1);
-  return wrap("weekSales")(
-    wrap("flex")("<small>Sales · KES</small>", "<small>24–30 Oct</small>"),
-    wrap("weekColumns")(
-      ...a.map((x) =>
-        btn(
-          "inspect",
-          D.days.indexOf(x),
-          "<span>" +
-            fmt(x.sales, 0) +
-            '</span><svg viewBox="0 0 20 60" preserveAspectRatio="none"><rect x="3" y="' +
-            (60 - (58 * x.sales) / max) +
-            '" width="14" rx="2" height="' +
-            (58 * x.sales) / max +
-            '" fill="currentColor"/></svg><small>' +
-            Number(x.day.slice(-2)) +
-            "</small>",
-        ),
-      ),
-    ),
   );
 }
 function dailyRanges(a, top) {
@@ -1850,6 +2017,7 @@ function orderList() {
       "Grouped by supplier · Quantities round up to the next pack size.",
     ) +
     pad(
+      shortage().length ? urgent() : "",
       ...Object.entries(groups).map(([supplier, xs]) =>
         box(
           title(supplier),
@@ -2116,12 +2284,18 @@ function activity() {
   );
 }
 function report() {
-  let periodDays = { Daily: 1, Weekly: 7, Monthly: 30 }[sim.report] || 7,
+  let activePeriod = periodOverride || sim.report,
+    periodDays = { Daily: 1, Weekly: 7, Monthly: 30 }[activePeriod] || 7,
     a = D.days.slice(-periodDays),
     b = D.days.slice(-2 * periodDays, -periodDays),
     s = sum(a, "sales");
   return (
-    sub("Reports", dt(a[0].day) + " – 30 Oct · " + escapeText(sim.report)) +
+    sub("Reports", dt(a[0].day) + " – 30 Oct · " + escapeText(activePeriod)) +
+    chips(
+      ...["Daily", "Weekly", "Monthly"].map((t) =>
+        btn("interval", t, t, t === activePeriod ? "active" : ""),
+      ),
+    ) +
     stats(
       card("Sales", kes(s), pct(s / sum(b, "sales") - 1) + " vs prior period"),
       card(
@@ -2161,9 +2335,26 @@ function report() {
           .join(""),
       ),
       box(
-        title("Report options"),
-        p("Download all 60 days with sales, costs and operating result."),
-        chips(btn("act", "csv", "Download CSV"), go("Report settings")),
+        title("What shaped the result"),
+        row("Sales", kes(s)),
+        row(
+          "Ingredients and waste",
+          kes(
+            ["food", "staff", "promo", "waste", "spoil"].reduce(
+              (n, k) => n + sum(a, k),
+              0,
+            ),
+          ),
+        ),
+        row("Operating expenses", kes(sum(a, "overhead"))),
+        row("Fees", kes(sum(a, "fees"))),
+        row("Demo reserve", kes(sum(a, "reserve"))),
+        row("Result", kes(sum(a, "net")), "", "", tone(sum(a, "net"))),
+        details(
+          "Report options",
+          p("Download all 60 days with sales, costs and operating result.") +
+            chips(btn("act", "csv", "Download CSV"), go("Report settings")),
+        ),
       ),
     )
   );
@@ -2419,7 +2610,14 @@ function selectField(k, list, current) {
 }
 function moreHub() {
   return (
-    sub("More", "Operations and owner tools") +
+    sub("All tools", "Operations and owner tools") +
+    chips(
+      go("Ask OS", "Ask Aviary"),
+      go("Reports"),
+      go("Forecast"),
+      go("Orders"),
+      go("Settings"),
+    ) +
     grid(
       pad(
         box(
@@ -2558,7 +2756,13 @@ function askRecords(q) {
   }
   return p(match) + link(dest, "Check the figures");
 }
-function selectView(name) {
+function selectView(name, back = false) {
+  if (!Object.hasOwn(toolNames, name)) return;
+  if (!back && view !== name)
+    history.pushState({ page: name }, "", "#" + encodeURIComponent(name));
+  if (name === "Home") selectedDay = 59;
+  if (name !== "Reports") periodOverride = null;
+
   if (modal.open) modal.close();
   if (view === "Ask OS") {
     let q = $("#askInput")?.value.toLowerCase() || "";
@@ -2750,33 +2954,66 @@ function ownerRender() {
         "go",
         x,
         '<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' +
-          icons[i] +
+          [
+            icons[0],
+            icons[1],
+            icons[3],
+            "M5 14a5 5 0 1 1 3-9a5 5 0 0 1 8 0a5 5 0 1 1 3 9v6H5zM5 16h14",
+            icons[4],
+            "M3 3h3l3 13h10l2-9H7M9 20h1M18 20h1",
+            "M3 18l6-7 4 3 8-10M15 4h6v6",
+            "M4 20V9M12 20V4M20 20v-8",
+            icons[2],
+            "M9 11a4 4 0 1 0 0-8a4 4 0 0 0 0 8M2 21a7 7 0 0 1 14 0M16 5q6 3 0 6M17 15q5 0 5 6",
+            "M3 6h3m4 0h11M3 18h11m4 0h3M10 6a2 2 0 1 1-4 0a2 2 0 1 1 4 0M18 18a2 2 0 1 1-4 0a2 2 0 1 1 4 0",
+          ][i] +
           '"/></svg>' +
           (sim.language === "Kiswahili"
-            ? ["Mwanzo", "Fedha", "Uliza", "Stoo", "Zaidi"][i]
-            : x),
+            ? [
+                "Mwanzo",
+                "Fedha",
+                "Stoo",
+                "Jikoni",
+                "Zaidi",
+                "Oda",
+                "Makadirio",
+                "Ripoti",
+                "Uliza",
+                "Timu",
+                "Mipangilio",
+              ][i]
+            : [
+                "Home",
+                "Money",
+                "Stock",
+                "Kitchen",
+                "More",
+                "Orders",
+                "Forecast",
+                "Reports",
+                "Ask Aviary",
+                "Team",
+                "Settings",
+              ][i]),
         nav === x ? "active" : "",
       ),
     )
     .join("");
-  const labels = {
-    Home: "Home",
-    Targets: "Targets",
-    Statement: "Profit and loss",
-    Prices: "Supplier prices",
-    Orders: "Reorder list",
-    Checks: "Stock checks",
-    Usage: "Ingredient use",
-    Cash: "Cash check",
-    Dishes: "Dish performance",
-    Sales: "Sales detail",
-  };
+
   $("header").innerHTML =
-    "<div><small>AVIARY &nbsp; / &nbsp; OWNER</small><strong>" +
-    (labels[view] || view) +
-    '</strong></div><div class="controls"><em>DEMO</em><button data-go="Alerts" aria-label="Alerts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 10a7 7 0 0 1 14 0v4l2 4H3l2-4zM10 20q2 3 4 0"/></svg>' +
+    btn("go", "Home", bird + "Aviary", "brand") +
+    '<div class="controls"><em>Demo · 2026</em><button data-find="1" aria-label="Search">' +
+    findIcon +
+    '<span>Search</span></button><button data-go="Alerts" aria-label="Alerts">' +
+    glyph("M5 10a7 7 0 0 1 14 0v4l2 4H3l2-4zM10 20q2 3 4 0") +
     (sim.alerts && pending().length ? "<b>" + pending().length + "</b>" : "") +
-    '</button><button data-go="Settings" aria-label="Settings">A</button></div>';
+    '</button><button data-go="Settings" aria-label="Settings">' +
+    glyph(
+      "M3 6h3m4 0h11M3 18h11m4 0h3M10 6a2 2 0 1 1-4 0a2 2 0 1 1 4 0M18 18a2 2 0 1 1-4 0a2 2 0 1 1 4 0",
+    ) +
+    "</button></div>";
+  $(".logo").innerHTML = bird + "Aviary";
+  $("aside footer").innerHTML = "<small>NAIROBI</small>Owner demo";
   return { extra, parent };
 }
 function render() {
@@ -2796,8 +3033,9 @@ function render() {
   const { extra, parent } = ownerRender();
   let content = (extra[view] || f[view] || preferences)();
   app.innerHTML =
-    (pages.includes(view) ? "" : btn("go", parent, "‹ " + parent, "back")) +
-    content;
+    (pages.slice(0, 5).includes(view)
+      ? ""
+      : btn("go", parent, "‹ " + parent, "back")) + content;
   if ($("#query")) matches();
 }
 function openPane(html) {
@@ -2809,6 +3047,10 @@ document.onkeydown = (e) => {
   if (e.key === "Enter" && e.target.id === "askInput") handle({ act: "ask" });
 };
 document.oninput = (e) => {
+  if (e.target.id === "portions")
+    $("#portionList").innerHTML = portionCheck(e.target.valueAsNumber);
+  if (e.target.id === "lookup") lookup(e.target.value);
+  if (e.target.dataset.pack != null) draftTotal();
   if (e.target.id === "query") matches();
   if (e.target.id === "price") priceCheck();
   if (e.target.id === "balance") {
@@ -2845,6 +3087,48 @@ document.onclick = (e) => {
     filter = d.risk;
     render();
     $("#query").scrollIntoView({ block: "center" });
+    return;
+  }
+  if (d.find) {
+    openPane(
+      title("Search Aviary") +
+        '<input id="lookup" type="search" aria-label="Search tools, dishes or stock" placeholder="Find tools, dishes or stock"><div id="lookupResults"></div>',
+    );
+    lookup("");
+    $("#lookup").focus();
+    return;
+  }
+  if (d.trade != null) {
+    selectedDay = +d.trade;
+    $("#service").innerHTML = trading();
+    $("#service [aria-pressed=true]").focus({ preventScroll: true });
+    return;
+  }
+  if (d.drawer != null) {
+    selectView("Cash");
+    scope = +d.drawer;
+    render();
+    return;
+  }
+  if (d.draft) {
+    if (d.draft === "save") draftTotal(true);
+    else if (d.draft === "reset") {
+      shortage().forEach(
+        (x, i) =>
+          (pane.querySelector('[data-pack="' + i + '"]').value = x.packs),
+      );
+      draftTotal();
+    } else draftSheet();
+    return;
+  }
+  if (d.lastweek) {
+    periodOverride = "Weekly";
+    selectView("Reports");
+    return;
+  }
+  if (d.interval) {
+    periodOverride = d.interval;
+    render();
     return;
   }
   if (d.go) {
@@ -2946,6 +3230,16 @@ fetch("/aviary/data")
     M = index(D.menu, "sku");
     I = index(D.ingredients, "item_id");
     S = index(D.stock, "item_id");
+    const route = () => {
+      try {
+        const v = decodeURIComponent(location.hash.slice(1));
+        return Object.hasOwn(toolNames, v) ? v : "Home";
+      } catch {
+        return "Home";
+      }
+    };
+    window.onpopstate = () => selectView(route(), true);
+    view = route();
     render();
   })
   .catch(() => {

@@ -1018,3 +1018,620 @@ article > .stack + .grid {
     font-size: 14px;
   }
 }
+/* Owner workspace */
+body {
+  --ink: #182f28;
+  --mint: #11654d;
+  --muted: #54685f;
+  --coral: #ae421f;
+  --line: #dbe2da;
+  color: var(--ink);
+  color-scheme: light;
+  background:
+    radial-gradient(ellipse at top right, #e0ede4, transparent 52%), #f6f6ef;
+  background-attachment: fixed;
+  font:
+    15px/1.45 "Inter",
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+aside {
+  inset: 0 auto 0 0;
+  width: 202px;
+  border-radius: 0;
+  border: none;
+  transform: none;
+  background: #123d34;
+  padding: 28px 15px;
+  box-shadow: none;
+  color: white;
+  overflow: auto;
+}
+aside .logo,
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 32px Georgia;
+  letter-spacing: -1.2px;
+  color: #fffcf1;
+}
+.logo svg,
+.brand svg {
+  color: #d7eb86;
+}
+aside footer {
+  display: block;
+  color: #eff4e7;
+}
+aside footer small {
+  color: #b4cac0;
+  letter-spacing: 2px;
+  font-size: 10px;
+}
+nav {
+  margin-top: 23px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+nav button {
+  flex-direction: row;
+  justify-content: start;
+  min-height: 44px;
+  padding: 9px 14px;
+  gap: 13px;
+  color: #dfede3;
+  font-size: 14px;
+  border-radius: 9px;
+  font-weight: 500;
+}
+nav button:nth-child(5) {
+  order: 12;
+}
+nav button:nth-child(9) {
+  margin-top: 18px;
+}
+nav button:hover {
+  color: white;
+  background: #ffffff12;
+}
+nav button.active {
+  background: #d7eb86;
+  color: #183c2f;
+  font-weight: 650;
+}
+nav button:nth-child(3) svg,
+nav svg {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  background: none;
+  color: inherit;
+  box-shadow: none;
+  border: none;
+}
+main {
+  margin: 0 auto;
+  padding: 16px 3.4vw 48px calc(202px + 3.4vw);
+  max-width: 1520px;
+}
+header {
+  padding: 0 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  justify-content: flex-end;
+  border-bottom: 1px solid var(--line);
+  margin: 0 0 18px;
+}
+header .brand {
+  display: none;
+}
+.controls {
+  gap: 10px;
+}
+.controls button,
+.controls button:last-child,
+form button {
+  background: #fff;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  height: 40px;
+  width: 40px;
+}
+.controls button[data-find] {
+  width: auto;
+  display: flex;
+  gap: 9px;
+  padding: 0 18px;
+  border-radius: 22px;
+  font-size: 14px;
+}
+.controls em {
+  background: none;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.card,
+dialog,
+.tabs,
+.priority,
+.queue,
+.insight {
+  background: #ffffffd9;
+  border: 1px solid var(--line);
+  box-shadow: 0 3px 9px #132e2404;
+  border-radius: 17px;
+}
+dialog {
+  background: #fffefa;
+}
+.tabs {
+  border-radius: 30px;
+}
+.hero,
+.notice,
+.badge,
+.detail,
+.dayReadout,
+.equation,
+.prepStrip span {
+  background: #e7f0e6;
+}
+.card h2,
+.queue h2,
+.insight h2 {
+  letter-spacing: -0.5px;
+  font-size: 19px;
+  font-weight: 650;
+}
+.card .value {
+  font-weight: 650;
+}
+.chips button,
+input,
+select {
+  background: white;
+  border-color: #ccd8cf;
+}
+.chips button:hover,
+.chips .active,
+.primary,
+.primary:hover,
+.chips .primary,
+.tabs .active {
+  color: white;
+  background: #135341;
+}
+.primary:hover,
+.chips button.primary:hover {
+  background: #0d382e;
+}
+.primary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.tabs button {
+  min-height: 36px;
+}
+.mini b,
+.monthly span,
+.row:hover,
+.prepStrip span.up {
+  color: var(--ink);
+}
+.row:hover,
+.reportDay:hover,
+.rangeLine:hover,
+.prepLine:hover,
+.inventoryLine:hover,
+.prepStrip .up {
+  background: #e5f1e9;
+}
+.monthly rect:first-child {
+  fill: #d2dfd6;
+}
+.monthly path {
+  stroke: #273d34;
+}
+.rangeLine rect:first-child {
+  fill: #dfe7e2;
+}
+.rangeLine rect:nth-child(2) {
+  fill: #90c7b3;
+}
+.rangeLine path {
+  stroke: #144330;
+}
+.plot svg {
+  fill: #428870;
+}
+.plot .loss {
+  fill: #c9623e;
+}
+.plot button:hover svg,
+.plot .selected svg {
+  fill: #193f39;
+}
+.profitBars button[aria-pressed="true"],
+.profitBars button:hover {
+  background: #16372812;
+  outline: 1px solid #16483799;
+}
+.briefHead,
+.tradeHead,
+.reading,
+.stockNames button,
+.draftLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.briefHead {
+  margin: 25px 0;
+}
+.briefHead h1 {
+  font-size: clamp(32px, 3.38vw, 54px);
+  letter-spacing: -0.04em;
+}
+.kicker,
+.insight .tag {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.13em;
+  font-weight: 700;
+  color: var(--mint);
+  margin-bottom: 5px;
+}
+.reportLink {
+  color: var(--mint);
+  font-weight: 600;
+}
+.workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(315px, 1fr);
+  gap: 17px;
+  margin-bottom: 17px;
+}
+.service,
+.priority,
+.insight,
+.queue {
+  padding: clamp(18px, 1.8vw, 30px);
+  min-width: 0;
+}
+.service {
+  background:
+    radial-gradient(ellipse at top right, #306952, transparent 70%), #103e34;
+  color: #fcfff3;
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  --mint: #d9ef91;
+  --muted: #c1d8cd;
+  --coral: #ffb49b;
+  --line: #ffffff35;
+}
+.tradeHead {
+  font-size: 15px;
+}
+.tradeHead button {
+  font-size: 13px;
+  color: var(--mint);
+  min-height: 34px;
+}
+.headline {
+  font: clamp(40px, 4.6vw, 76px)/1.2 Georgia;
+  letter-spacing: -0.05em;
+  margin: 6px 0;
+}
+.headline span {
+  font: 500 16px system-ui;
+  letter-spacing: 0.01em;
+  color: #d1e1da;
+}
+.tradeBody {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 18px 0 24px;
+}
+.tradeBody > div:first-child {
+  flex-shrink: 0;
+}
+.delta {
+  font-size: 13px;
+  color: var(--muted);
+}
+.delta b {
+  font-size: 15px;
+}
+.trend {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  max-width: 58%;
+  align-self: end;
+}
+.trend button {
+  min-width: 0;
+  flex: 1;
+  font-size: 11px;
+  color: #afd1bf;
+}
+.trend button span {
+  font-size: clamp(9px, 0.76vw, 12px);
+  color: #e3f2e7;
+}
+.trend button[aria-pressed="true"],
+.trend button:hover,
+.trend button[aria-pressed="true"] span {
+  color: var(--mint);
+  font-weight: 650;
+}
+.trend svg {
+  display: block;
+  width: 76%;
+  height: 94px;
+  margin: 5px auto;
+}
+.reading {
+  border-top: 1px solid var(--line);
+  padding-top: 13px;
+}
+.reading button {
+  text-align: left;
+}
+.reading b {
+  font-size: clamp(17px, 1.55vw, 24px);
+  font-weight: 550;
+  letter-spacing: -0.03em;
+}
+.priority strong {
+  font-size: 12px;
+  font-weight: 600;
+  background: #fbe8d9;
+  color: #963b1d;
+  border-radius: 25px;
+  padding: 5px 10px;
+}
+.priority h2 {
+  font: 30px Georgia;
+  letter-spacing: -0.03em;
+  margin: 11px 0 0;
+}
+.priority p {
+  margin: 4px 0 10px;
+}
+.stockNames {
+  margin-bottom: 14px;
+}
+.stockNames button {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  width: 100%;
+  font-size: 14px;
+  text-align: left;
+}
+.stockNames b {
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 13px;
+}
+.priority .primary {
+  margin: 0;
+  font-size: 14px;
+}
+.draftLine {
+  border-bottom: 1px solid var(--line);
+  padding: 8px 0;
+}
+.draftLine label {
+  flex: 0 0 76px;
+  margin: 0;
+}
+.draftLine input {
+  margin: 3px 0;
+}
+.insight {
+  background: linear-gradient(130deg, #edf3ce, #f7f8e9);
+}
+.insight h2 {
+  font: clamp(25px, 2.3vw, 36px)/1.16 Georgia;
+  letter-spacing: -0.035em;
+  margin: 12px 0;
+}
+.queue .row {
+  padding: 10px 0;
+}
+.queue .row small {
+  font-size: 13px;
+}
+.queue .link {
+  margin-top: 10px;
+}
+@media (max-width: 1210px) {
+  .tradeBody {
+    flex-direction: column;
+    align-items: stretch;
+    margin: 6px 0 14px;
+    gap: 8px;
+  }
+  .trend {
+    align-self: stretch;
+    max-width: none;
+  }
+  .trend svg {
+    height: 54px;
+  }
+  .tradeBody > div:first-child > small {
+    display: none;
+  }
+  .trend button span {
+    font-size: 11px;
+  }
+  .reading small {
+    font-size: 12px;
+  }
+}
+@media (max-width: 1020px) {
+  main {
+    padding: 16px 22px 110px;
+    max-width: 100%;
+  }
+  aside {
+    inset: auto 0 0 0;
+    transform: none;
+    width: 100%;
+    padding: 5px 8px calc(6px + env(safe-area-inset-bottom));
+    background: #133e35f7;
+    box-shadow: 0 -4px 20px #1734291a;
+    overflow: visible;
+  }
+  aside .logo,
+  aside footer,
+  nav button:nth-child(n + 6) {
+    display: none;
+  }
+  nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    margin: 0;
+    gap: 4px;
+  }
+  nav button,
+  nav button:nth-child(3) {
+    margin: 0;
+    font-size: 12px;
+    flex-direction: column;
+    gap: 4px;
+    padding: 7px 1px;
+    justify-content: center;
+  }
+  header {
+    justify-content: space-between;
+  }
+  header .brand {
+    display: flex;
+    color: var(--ink);
+    width: auto;
+    font-size: 27px;
+    background: none;
+    border: 0;
+  }
+  header .brand svg {
+    color: #13644d;
+  }
+}
+@media (max-width: 760px) {
+  .workbench {
+    grid-template-columns: 1fr;
+    gap: 13px;
+  }
+  .service,
+  .priority,
+  .insight,
+  .queue {
+    padding: 16px;
+  }
+  .priority {
+    grid-row: 2;
+  }
+  .queue {
+    grid-row: 3;
+  }
+  main {
+    padding: 12px 14px 110px;
+  }
+  .briefHead {
+    margin: 15px 0;
+  }
+  .reportLink,
+  .controls button span {
+    display: none;
+  }
+  .controls button[data-find],
+  .controls button,
+  .controls button:last-child {
+    padding: 0;
+    width: 36px;
+    height: 36px;
+    justify-content: center;
+  }
+  .controls {
+    gap: 6px;
+  }
+  .controls em {
+    font-size: 9px;
+    padding: 0;
+    margin: 0;
+  }
+  .trend svg {
+    height: 52px;
+  }
+  .reading small {
+    font-size: 11px;
+  }
+  .headline {
+    margin: 0 0 3px;
+  }
+  .trend button span {
+    font-size: clamp(9px, 2.8vw, 12px);
+  }
+  .reading {
+    gap: 4px;
+  }
+  .reading b {
+    font-size: 16px;
+  }
+  .tradeHead {
+    font-size: 14px;
+  }
+  .tradeBody {
+    gap: 12px;
+  }
+  .kicker {
+    font-size: 10px;
+  }
+  .priority .primary {
+    padding: 11px 14px;
+  }
+  .tabs button {
+    padding: 6px 11px;
+  }
+  header {
+    margin-bottom: 14px;
+  }
+  .chips button {
+    font-size: 14px;
+  }
+  .priority h2 {
+    font-size: 26px;
+  }
+  .tradeHead button {
+    font-size: 12px;
+  }
+}
+@media (max-width: 375px) {
+  .controls em {
+    display: none;
+  }
+  .reading small {
+    font-size: 10px;
+  }
+  .priority strong {
+    font-size: 11px;
+  }
+  .reading b {
+    font-size: 14px;
+  }
+}

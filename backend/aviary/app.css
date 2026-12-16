@@ -1732,3 +1732,152 @@ dialog {
     gap: 8px;
   }
 }
+.intervals {
+  display: flex;
+  gap: 4px;
+  max-width: 670px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: #09172544;
+}
+.intervals button,
+.dateScope button {
+  padding: 9px 14px;
+  font-size: 14px;
+  min-height: 42px;
+  color: var(--muted);
+  border-radius: 22px;
+}
+.intervals button {
+  flex: 1;
+  white-space: nowrap;
+}
+.intervals .chosen {
+  background: var(--mint);
+  color: #102831;
+  font-weight: 650;
+}
+.dateScope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 670px;
+  margin: 6px 0 15px;
+}
+.dateScope b {
+  font-weight: 550;
+}
+.dateScope button {
+  color: var(--mint);
+}
+.dateScope button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.dateScope + p {
+  margin: -11px 0 16px;
+}
+.metricLine {
+  display: grid;
+  grid-template-columns: 0.85fr 1fr 1.15fr 1fr;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.metricLine > span:not(:first-child) {
+  text-align: right;
+}
+.metricLine b {
+  font-weight: 550;
+  font-size: 15px;
+}
+.metricLine small {
+  font-size: 12px;
+  margin: 0 0 3px;
+}
+.metricLine > span:last-child b {
+  color: var(--mint);
+}
+.dishLine {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+.dishLine > .flex {
+  margin-bottom: 12px;
+  gap: 4px;
+}
+.dishLine > .flex b {
+  font-weight: 560;
+}
+.dishLine:hover {
+  background: #ffffff07;
+}
+.explain {
+  margin-left: 15px;
+}
+.card > .explain:first-of-type {
+  margin-left: 0;
+}
+.quant .row {
+  border: none;
+}
+.quant meter {
+  margin: 0 0 5px;
+}
+.card > .flex .link {
+  margin-top: 0;
+}
+@media (max-width: 670px) {
+  .intervals {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    border-radius: 18px;
+  }
+  .intervals button,
+  .dateScope button {
+    font-size: 13px;
+    padding: 6px 5px;
+  }
+  .dateScope {
+    font-size: 13px;
+  }
+  .metricLine small {
+    font-size: 11px;
+  }
+  .metricLine b {
+    font-size: clamp(11px, 3.35vw, 15px);
+  }
+  .metricLine {
+    gap: 4px;
+  }
+  .dishLine > .flex b {
+    font-size: 14px;
+  }
+  .dishLine .flex small {
+    font-size: 12px;
+  }
+  .card .explain {
+    margin-left: 0;
+    display: block;
+  }
+  .dateScope b {
+    text-align: center;
+  }
+}
+@media (max-width: 760px) {
+  .recipeView > div:last-child {
+    grid-row: 1;
+  }
+  .dishView > .stack {
+    display: contents;
+  }
+  .dishView > .stack > .hero {
+    grid-row: 1;
+  }
+  .dishView > .stack > .hero .link {
+    margin-top: 8px;
+  }
+}

@@ -133,55 +133,7 @@ const attr = (k, v) => "data-" + k + '="' + v + '"',
     wrap("lead flex")("<div><h1>" + a + "</h1>" + p(b) + "</div>", c),
   details = (t, b) =>
     "<details><summary>" + t + "</summary>" + b + "</details>",
-  tabs = () =>
-    wrap("tabs")(
-      ...["60 days", "Sep", "Oct"].map((x, i) =>
-        btn("period", i, x, period === i ? "active" : ""),
-      ),
-    ),
-  days = () => D.days.slice(period === 2 ? 30 : 0, period === 1 ? 30 : 60),
-  range = (x) =>
-    !period || x.service_date.slice(5, 7) === (period === 1 ? "09" : "10"),
-  span = () => dt(days()[0].day) + " – " + dt(days().at(-1).day) + " 2026",
   jump = (k, t, h = "") => row(t, "›", h, "", "up", attr("go", k));
-function chart(a, f = false) {
-  let key = f ? "predicted_revenue" : "sales",
-    max = Math.max(...a.map((x) => x[key])),
-    date = (x) => dt(x.date || x.day);
-  return (
-    '<div class="plot">' +
-    a
-      .map((x, j) => {
-        let i = f ? j : D.days.indexOf(x),
-          label = date(x) + " · " + kes(x[key]),
-          h = (100 * x[key]) / max;
-        return (
-          "<button " +
-          attr(f ? "future" : "day", i) +
-          ' title="' +
-          label +
-          '" aria-label="' +
-          label +
-          '" class="' +
-          (!f && day === i ? "selected" : "") +
-          '"><svg viewBox="0 0 10 100" preserveAspectRatio="none" class="' +
-          (x.net < 0 ? "loss" : "") +
-          '"><rect x="0" y="' +
-          (100 - h) +
-          '" width="10" height="' +
-          h +
-          '" rx="2"/></svg></button>'
-        );
-      })
-      .join("") +
-    "</div>" +
-    wrap("flex axis")(
-      date(a[0]),
-      "<span>" + date(a[Math.floor(a.length / 2)]) + "</span>",
-      date(a.at(-1)),
-    )
-  );
-}
 function statement(a) {
   let g = (k) => sum(a, k);
   return (
@@ -253,208 +205,12 @@ function daily() {
       .join("")
   );
 }
-function payments() {
-  let l = D.till_lines.filter(range);
-  return Object.entries(group(l, "tender"))
-    .map(([n, a]) =>
-      row(
-        n,
-        kes(sum(a, "gross_till_kes")),
-        "",
-        pct(sum(a, "gross_till_kes") / sum(l, "gross_till_kes")),
-      ),
-    )
-    .join("");
-}
-function home() {
-  let a = days(),
-    net = sum(a, "net"),
-    sales = sum(a, "sales"),
-    n = sum(a, "tickets"),
-    x = D.days[day],
-    best = [...a].sort((x, y) => y.sales - x.sales)[0],
-    sep = D.days.slice(0, 30),
-    oct = D.days.slice(30);
-  return (
-    lead("Sales detail", span(), tabs()) +
-    stats(
-      card(
-        "Till sales",
-        kes(sales),
-        n + " tickets · " + kes(sales / n) + " average",
-      ),
-      card(
-        net < 0 ? "Operating loss" : "Operating profit",
-        kes(Math.abs(net)),
-        pct(net / sales) + " operating margin",
-        tone(net),
-      ),
-      card(
-        "Profitable days",
-        a.filter((x) => x.net > 0).length + " / " + a.length,
-        "After all modelled costs",
-      ),
-    ) +
-    grid(
-      stack(
-        box(
-          title("Daily sales"),
-          p("Coral marks a loss. Pick a day, then open its statement."),
-          chart(a),
-          wrap("detail")(
-            row(
-              dt(x.day) + " · " + x.tickets + " tickets",
-              kes(x.sales),
-              "View statement ›",
-              "Result " + kes(x.net),
-              tone(x.net),
-              attr("inspect", day),
-            ),
-          ),
-        ),
-        box(
-          title("How customers paid"),
-          payments(),
-          link("Money", "See the cost breakdown"),
-        ),
-      ),
-      stack(
-        hero(
-          tag("Month to month"),
-          title(
-            "Sales fell " +
-              pct(1 - sum(oct, "sales") / sum(sep, "sales")) +
-              " in October",
-          ),
-          p(
-            "September earned " +
-              kes(sum(sep, "net")) +
-              ". October lost " +
-              kes(-sum(oct, "net")) +
-              ". Both periods cover 30 trading days.",
-          ),
-          link("Money", "Compare costs"),
-        ),
-        box(
-          title("Before the next shift"),
-          jump(
-            "Stock",
-            shopping().length + " items below target",
-            "At the 30 Oct close",
-          ),
-          row(
-            "Best sales day",
-            dt(best.day),
-            kes(best.sales),
-            "View tickets ›",
-            "",
-            'data-inspect="' + D.days.indexOf(best) + '"',
-          ),
-          jump(
-            "Forecast",
-            "Plan next week",
-            kes(sum(D.forecast, "predicted_revenue")) + " expected sales",
-          ),
-          jump("Prep", "Check the prep list"),
-        ),
-      ),
-    )
-  );
-}
-function money() {
-  let a = days(),
-    ex = group(D.expenses.filter(range), "category"),
-    tot = Object.entries(ex)
-      .map(([k, v]) => [k, sum(v, "expense_kes")])
-      .sort((a, b) => b[1] - a[1]);
-  return (
-    lead("Full profit and loss", span(), tabs()) +
-    chips(
-      go("Pricing", "Menu prices"),
-      go("Forecast", "Sales outlook"),
-      go("Suppliers", "Supplier bills"),
-      go("Waste", "Waste & giveaways"),
-    ) +
-    grid(
-      stack(
-        box(
-          title("Profit and loss"),
-          statement(a),
-          p("Before financing and income tax."),
-        ),
-        box(title("Payment mix"), payments()),
-      ),
-      stack(
-        hero(
-          tag("Menu performance"),
-          title("What each dish keeps"),
-          p(
-            "Compare printed prices with ingredient costs and test a new price.",
-          ),
-          link("Pricing", "Explore all " + D.menu.length + " offerings"),
-        ),
-        box(
-          title("Where overhead goes"),
-          tot
-            .slice(0, 5)
-            .map(
-              ([k, v]) =>
-                row(k, kes(v)) +
-                '<meter aria-label="' +
-                k +
-                '" value="' +
-                v / sum(a, "overhead") +
-                '"></meter>',
-            )
-            .join(""),
-          details(
-            "Remaining costs",
-            tot
-              .slice(5)
-              .map(([k, v]) => row(k, kes(v)))
-              .join(""),
-          ),
-        ),
-      ),
-    )
-  );
-}
 const search = (label) =>
   '<input type="search" aria-label="' +
   label +
   '" placeholder="' +
   label +
   '…" id="query"><div id="matches"></div>';
-function pricing() {
-  return (
-    lead("Menu prices", "All 60 days · Select an offering to test its price.") +
-    grid(
-      box(title("Menu & recipes"), search("Search dishes, drinks or SKU")),
-      hero(
-        title("Top earners"),
-        p(
-          "Sales less actual batch costs, including free and discarded portions. Overhead and fees are excluded.",
-        ),
-        D.menu
-          .filter((m) => m.sold)
-          .sort((a, b) => b.gross - b.cost - (a.gross - a.cost))
-          .slice(0, 6)
-          .map((m) =>
-            row(
-              m.offering,
-              kes(m.gross - m.cost),
-              m.sold + " sold",
-              "View ›",
-              "up",
-              attr("sku", m.sku),
-            ),
-          )
-          .join(""),
-        link("Targets", "Change the target margin"),
-      ),
-    )
-  );
-}
 function portionCheck(n) {
   const lines = D.recipes.filter((r) => r.sku === sku);
   if (!Number.isInteger(n) || n < 1 || n > 500)
@@ -466,8 +222,8 @@ function portionCheck(n) {
       known = x && x.recipe_unit === r.unit;
     const gap = known ? qty - x.qty : null;
     return row(
-      I[r.ingredient_id].ingredient,
-      fmt(qty) + " " + r.unit,
+      "<b>" + I[r.ingredient_id].ingredient + "</b>",
+      "Raw · " + fmt(qty) + " " + r.unit,
       fmt(+r.standard_prepared_qty * n) + " " + r.unit + " prepared",
       !known
         ? "Check count"
@@ -478,7 +234,9 @@ function portionCheck(n) {
     );
   });
   return (
-    p("Raw amounts compared with closing stock for this dish alone.") +
+    p(
+      "The raw amount is what the store issues. Prepared quantities are what reach the plate.",
+    ) +
     rows.join("") +
     link("Stock", "Review stock")
   );
@@ -529,7 +287,7 @@ function priceCheck() {
       ? row(
           "Left per order",
           kes(v - c),
-          "Ingredient margin",
+          "Share left after ingredients",
           pct(1 - c / v),
           tone(1 - c / v - prefs.margin / 100),
         ) +
@@ -603,41 +361,20 @@ function stockPage() {
   );
 }
 function matches() {
-  let q = $("#query").value.trim().toLowerCase(),
-    food = view === "Pricing";
-  let a = food
-    ? D.menu.filter((x) =>
-        (x.offering + " " + x.section + " " + x.sku).toLowerCase().includes(q),
+  const q = $("#query").value.trim().toLowerCase();
+  const a = q
+    ? D.stock.filter((x) =>
+        (x.ingredient + " " + x.supplier).toLowerCase().includes(q),
       )
-    : q
-      ? D.stock.filter((x) =>
-          (x.ingredient + " " + x.supplier).toLowerCase().includes(q),
-        )
-      : filter === "Top up"
-        ? shopping()
-        : filter === "All"
-          ? D.stock
-          : filter === "No usage"
-            ? D.stock.filter((x) => !x.rate)
-            : shopping().filter((x) => stockRisk(x) === filter);
+    : filter === "Top up"
+      ? shopping()
+      : filter === "All"
+        ? D.stock
+        : filter === "No usage"
+          ? D.stock.filter((x) => !x.rate)
+          : shopping().filter((x) => stockRisk(x) === filter);
   $("#matches").innerHTML =
-    "<small>" +
-    a.length +
-    " results</small>" +
-    a
-      .map((x) =>
-        food
-          ? row(
-              x.offering,
-              x.menu_price_kes ? kes(x.menu_price_kes) : "Unpriced",
-              x.sold + " sold · " + x.section,
-              "Recipe ›",
-              "",
-              attr("sku", x.sku),
-            )
-          : inventoryLine(x),
-      )
-      .join("");
+    "<small>" + a.length + " results</small>" + a.map(inventoryLine).join("");
 }
 function stockDetail(id) {
   let x = S[id],
@@ -676,6 +413,7 @@ function stockDetail(id) {
     '"></label>' +
     chips(btn("set", id, "Save target"), btn("auto", id, "Use suggestion")) +
     p("Changes only affect this browser.") +
+    plateImpact(x) +
     "<h3>Supplier price history</h3>" +
     (D.receiving
       .filter((r) => r.ingredient_id === id)
@@ -689,31 +427,6 @@ function stockDetail(id) {
         ),
       )
       .join("") || p("No deliveries in this period."))
-  );
-}
-function forecast() {
-  let a = D.forecast,
-    top = [...a].sort((x, y) => y.predicted_revenue - x.predicted_revenue)[0];
-  return (
-    lead("Next week", "31 Oct – 6 Nov 2026 · After the last trading day") +
-    grid(
-      dailyRanges(a, top),
-      hero(
-        tag("Expected weekly sales"),
-        '<div class="value">' + kes(sum(a, "predicted_revenue")) + "</div>",
-        row(
-          "Highest estimate",
-          top.day,
-          dt(top.date),
-          kes(top.predicted_revenue),
-          "up",
-        ),
-        p(
-          "Check bookings before increasing prep. Estimates use weekday averages adjusted for recent sales.",
-        ),
-        link("Prep", "Check Saturday quantities"),
-      ),
-    )
   );
 }
 function prep() {
@@ -758,7 +471,12 @@ function suppliers() {
   let a = D.supplier_invoices,
     open = a.filter((x) => +x.open_payable_kes > 0);
   return (
-    lead("Supplier bills", "60 days · As of 30 October") +
+    lead("Suppliers", "60 days · As of 30 October") +
+    chips(
+      go("Prices", "Supplier prices"),
+      go("Deliveries", "Delivery checks"),
+      go("Orders", "Reorder list"),
+    ) +
     stats(
       card(
         "Accepted deliveries",
@@ -871,107 +589,6 @@ function handovers() {
     )
   );
 }
-function waste() {
-  let a = days(),
-    b = D.production_batches.filter(range);
-  return (
-    lead("Waste & giveaways", span(), tabs()) +
-    grid(
-      box(
-        title("Where the cost went"),
-        row(
-          "Discarded portions",
-          kes(sum(a, "waste")),
-          sum(b, "discarded_units") + " portions",
-        ),
-        row("Store spoilage", kes(sum(a, "spoil"))),
-        row(
-          "Staff meals",
-          kes(sum(a, "staff")),
-          sum(b, "staff_units") + " portions",
-        ),
-        row(
-          "Promotions",
-          kes(sum(a, "promo")),
-          sum(b, "free_units") + " free items",
-        ),
-        p(
-          "Staff meals and promotions are intentional costs. They’re shown separately from waste.",
-        ),
-      ),
-      box(
-        title("Discarded in the kitchen"),
-        b
-          .filter((x) => +x.discarded_units)
-          .map((x) =>
-            row(
-              M[x.sku].offering,
-              kes(x.discard_food_kes),
-              dt(x.service_date),
-              "Recipe ›",
-              "",
-              attr("sku", x.sku),
-            ),
-          )
-          .join(""),
-      ),
-    )
-  );
-}
-function settings() {
-  return (
-    lead("Targets", "Aviary · Owner demo") +
-    grid(
-      box(
-        title("Stock and pricing"),
-        field("goal", "Monthly sales target in KES", sim.goal, 1),
-        '<label>Extra stock coverage in days<input type="number" required value="' +
-          prefs.buffer +
-          '" min="0" max="30" id="buffer"></label>',
-        p(
-          "Start with 3 days. Lower it for short-lived ingredients or raise it if deliveries often slip. Individual targets take priority.",
-        ),
-        '<label>Target ingredient margin (%)<input type="number" required id="margin" min="1" max="99" value="' +
-          prefs.margin +
-          '"></label>',
-        p(
-          "A 65% target leaves 35% of the selling price for ingredients, before overhead and charges.",
-        ),
-        chips(btn("save", 1, "Save settings"), btn("reset", 1, "Reset demo")),
-        '<p id="saved" role="status"></p>',
-        link("Stock", "Set individual stock targets"),
-      ),
-      box(
-        title("How this demo works"),
-        row("Restaurant", "Aviary", "Nairobi", "KES"),
-        row(
-          "Sales history",
-          "60 days",
-          "Original dates",
-          sum(D.days, "tickets") + " tickets",
-        ),
-        row("Source", "CSV pack", "Synthetic data", "Read-only"),
-        row("OpenRouter", "Offline", "Ask OS uses calculations"),
-        p(
-          "Settings stay in this browser. Reset restores the defaults. No orders, messages or payments leave this demo.",
-        ),
-        Object.entries(prefs.par)
-          .filter(([id]) => S[id])
-          .map(([id, v]) =>
-            row(
-              S[id].ingredient,
-              fmt(v) + " " + S[id].recipe_unit,
-              "Custom target",
-              "Edit ›",
-              "",
-              attr("item", id),
-            ),
-          )
-          .join(""),
-      ),
-    )
-  );
-}
 function askPage() {
   let a = shopping(),
     b = D.days.slice(30),
@@ -1028,6 +645,9 @@ function askPage() {
       "Ask Aviary",
       "Answers calculated from 60 days of records · AI offline",
     ) +
+    (topic
+      ? hero(tag("Ask OS · From your records"), explanation(topic)) + "<br>"
+      : "") +
     box(
       '<label>Try a dish, ingredient, cash, waste or profit<input id="askInput" maxlength="120" placeholder="What was October profit?"></label>',
       action("ask", "Find answer"),
@@ -1237,7 +857,10 @@ const toolNames = {
   Orders: "Supplier orders",
   Pricing: "Recipes & pricing",
   Dishes: "Menu performance",
-  Targets: "Stock and margin targets",
+  Targets: "Store par levels",
+  Goals: "Money goals",
+  Suggestions: "Suggestions",
+  Dish: "Recipe details",
   Forecast: "Sales forecast",
   Reports: "Reports",
   Cash: "Cash drawer",
@@ -1545,43 +1168,6 @@ function inventoryLine(x) {
     "inventoryLine",
   );
 }
-function dailyRanges(a, top) {
-  const scale = 100 / Math.max(...a.map((x) => x.confidence_high));
-  return box(
-    title("Daily sales outlook"),
-    p(
-      "The vertical line marks expected sales. The band shows the estimated range in KES.",
-    ),
-    a
-      .map((x, i) =>
-        btn(
-          "future",
-          i,
-          wrap("flex")(
-            "<b>" + x.day + " · " + dt(x.date) + "</b>",
-            '<b class="' +
-              (x === top ? "up" : "") +
-              '">' +
-              fmt(x.predicted_revenue) +
-              " ›</b>",
-          ) +
-            '<svg viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><rect y="8" height="4" width="100" fill="#ffffff19"/><rect y="5" height="10" x="' +
-            x.confidence_low * scale +
-            '" width="' +
-            (x.confidence_high - x.confidence_low) * scale +
-            '" fill="#91cbfa70"/><path d="M' +
-            x.predicted_revenue * scale +
-            ' 1v18" stroke="#95ffdd" stroke-width="1.4"/></svg><small>' +
-            fmt(x.confidence_low) +
-            " – " +
-            fmt(x.confidence_high) +
-            "</small>",
-          "rangeLine",
-        ),
-      )
-      .join(""),
-  );
-}
 function prepLine(k, v, history) {
   const served = history.map(
     (d) => sum(d, "paid_units") + sum(d, "free_units"),
@@ -1698,199 +1284,7 @@ function compareLine(label, values, cls = "") {
     "</div>"
   );
 }
-function moneyComparison(a, sales, food, goal) {
-  const totals = (rows) => {
-    const sales = sum(rows, "sales"),
-      result = sum(rows, "net"),
-      tickets = sum(rows, "tickets");
-    return [sales, sales - result, result, tickets, sales / tickets];
-  };
-  const first = totals(D.days.slice(0, 30)),
-    last = totals(D.days.slice(30)),
-    net = sum(a, "net");
-  const axisMax = Math.max(Math.abs(first[2]), Math.abs(last[2]), 1) * 1.12;
-  const compare = [first, last]
-    .map((m, i) => {
-      const w = (Math.abs(m[2]) * 50) / axisMax;
-      return `<div class="monthly ${tone(m[2])}"><div class="flex"><span>${i ? "1–30 Oct" : "1–30 Sep"}</span><b>${signedValue(m[2], 2)}</b></div>
- <svg aria-hidden="true" viewBox="0 0 100 12" preserveAspectRatio="none"><rect x="0" y="2" width="100" height="8" fill="#091c29"/><rect x="${m[2] < 0 ? 50 - w : 50}" y="2" width="${w}" height="8" fill="currentColor"/><path d="M50 0V12" stroke="white" stroke-width=".35"/></svg></div>`;
-    })
-    .join("");
-  const table = ["Sales", "Costs", "Result", "Tickets", "Avg. ticket"]
-    .map((name, j) => {
-      const renderValue = (v) => (j === 2 ? signedValue(v) : fmt(v, 0)),
-        delta = last[j] - first[j];
-      return compareLine(
-        name,
-        [
-          renderValue(first[j]),
-          renderValue(last[j]),
-          '<span class="' +
-            tone(j === 1 ? -delta : delta) +
-            '">' +
-            signedValue(delta) +
-            "</span>",
-        ],
-        j === 2 ? "total" : "",
-      );
-    })
-    .join("");
-  return pad(
-    hero(
-      wrap("moneyTop")(
-        wrap("outcome")(
-          tag("Operating " + (net < 0 ? "loss" : "profit") + " · KES"),
-          '<div class="value ' +
-            tone(net) +
-            '">' +
-            signedValue(net, 2) +
-            "</div>",
-          pct(net / sales) + " margin · " + sum(a, "tickets") + " tickets",
-          p("Includes a 15% demo reserve."),
-        ),
-        wrap("monthlyChart")(
-          wrap("flex")(
-            "<small>Loss</small><small>0</small><small>Profit</small>",
-          ),
-          compare,
-        ),
-      ),
-    ),
-    wrap("grid moneyGrid")(
-      box(
-        title("Why October fell behind"),
-        p(
-          "Sales fell faster than costs. The result dropped by " +
-            kes(Math.round(first[2] - last[2])) +
-            ".",
-        ),
-        compareLine("KES", ["Sep", "Oct", "Change"], "muted"),
-        table,
-        "<small>30 days each · Costs include the reserve · Rounded to KES</small>",
-      ),
-      box(
-        title(span()),
-        wrap("equation")(
-          ...[
-            ["Sales", fmt(sales, 0)],
-            ["Costs", fmt(sales - net, 0)],
-            ["Result", signedValue(net)],
-          ].map(
-            ([label, v], i) =>
-              "<div><small>" +
-              label +
-              '</small><b class="' +
-              (i === 2 ? tone(net) : "") +
-              '">' +
-              v +
-              "</b></div>",
-          ),
-        ),
-        row(
-          "Sales target",
-          pct(sales / goal),
-          kes(sales) + " of " + kes(goal),
-          goal > sales ? kes(goal - sales) + " to go" : "Reached",
-        ),
-        bar(sales, goal),
-        row(
-          "Ingredient cost",
-          pct(food / sales),
-          "Includes waste, staff meals and promotions",
-          "Target " + (100 - prefs.margin) + "%",
-        ),
-        link("Targets", "Adjust targets"),
-      ),
-    ),
-    box(
-      wrap("flex")(
-        title("Daily result"),
-        badge(a.filter((x) => x.net < 0).length + " loss days of " + a.length),
-      ),
-      p("Above zero is profit. Choose a day to see its figures."),
-      '<div id="dailyResult">' + profitBars(a) + "</div>",
-      link("Sales", "Daily sales & tickets"),
-    ),
-  );
-}
-function profitBars(a) {
-  const max = Math.max(...a.map((x) => Math.abs(x.net)), 1),
-    index = Math.max(0, a.indexOf(D.days[day])),
-    d = a[index];
-  const bars = a
-    .map((x, i) => {
-      const h = (Math.abs(x.net) * 48) / max,
-        label = dt(x.day) + " · " + kes(x.net);
-      return `<button data-result="${i}" aria-label="${label}" title="${label}" aria-pressed="${x === d}" class="${tone(x.net)}"><svg viewBox="0 0 10 100" preserveAspectRatio="none"><rect fill="currentColor" x="1" width="8" y="${x.net < 0 ? 50 : 50 - h}" height="${h}" rx="1"/></svg></button>`;
-    })
-    .join("");
-  return (
-    wrap("profitBars")(bars) +
-    wrap("flex")(
-      "<small>" +
-        dt(a[0].day) +
-        "</small><small>" +
-        dt(a.at(-1).day) +
-        "</small>",
-    ) +
-    wrap("dayReadout")(
-      '<button data-result="' +
-        ((index + a.length - 1) % a.length) +
-        '" aria-label="Previous day">‹</button>',
-      row(
-        dt(d.day),
-        signedValue(d.net, 2),
-        d.tickets + " tickets",
-        kes(d.sales) + " sales ›",
-        tone(d.net),
-        attr("inspect", D.days.indexOf(d)),
-      ),
-      '<button data-result="' +
-        ((index + 1) % a.length) +
-        '" aria-label="Next day">›</button>',
-    )
-  );
-}
-let windowDays = 1,
-  forecastIndex = 0,
-  menuSort = "contribution";
-const moneyDates = () => D.days.slice(-windowDays);
-function moneyProfit(a) {
-  const sales = sum(a, "sales"),
-    net = sum(a, "net"),
-    prior = D.days.slice(-2 * windowDays, -windowDays),
-    change = net - sum(prior, "net");
-  return hero(
-    wrap("flex")(
-      tag(net < 0 ? "Operating loss" : "Operating profit"),
-      btn("ledger", "open", "Full P&L →", "textAction"),
-    ),
-    '<div class="moneyAmount ' +
-      tone(net) +
-      '"><span>KES</span> ' +
-      fmt(net) +
-      "</div>",
-    prior.length === windowDays
-      ? '<small><b class="' +
-          tone(change) +
-          '">' +
-          signedValue(change, 2) +
-          "</b> vs " +
-          (windowDays === 1
-            ? "yesterday"
-            : "previous " + windowDays + " days") +
-          "</small>"
-      : p("Entire 60-day sample"),
-    wrap("moneyStrip")(
-      ...[
-        ["Sales", fmt(sales)],
-        ["Costs + reserve", fmt(sales - net)],
-        ["Margin", pct(net / sales)],
-      ].map(([l, v]) => mini(l, "<b>" + v + "</b>")),
-    ),
-    p("Includes a 15% illustrative reserve."),
-  );
-}
+let forecastIndex = 0;
 function drawerSummary() {
   const dayIndex = D.days.length - 1,
     counts = sim.cash[dayIndex],
@@ -1938,37 +1332,6 @@ function drawerSummary() {
     ),
   );
 }
-function forecastWhy(x) {
-  const weekday = (d) => new Date(d + "T12:00Z").getUTCDay(),
-    a = D.days.filter((d) => weekday(d.day) === weekday(x.date)),
-    avg = sum(a, "sales") / a.length,
-    typical = sum(D.days, "sales") / D.days.length;
-  const growth =
-    sum(D.days.slice(-7), "sales") / sum(D.days.slice(-14, -7), "sales") - 1;
-  return (
-    p(
-      "The last " +
-        a.length +
-        " " +
-        x.day +
-        "s averaged " +
-        kes(avg) +
-        ", " +
-        pct(Math.abs(avg / typical - 1)) +
-        (avg >= typical ? " above" : " below") +
-        " a typical day.",
-    ) +
-    p(
-      "Sales " +
-        (growth >= 0 ? "rose " : "fell ") +
-        pct(Math.abs(growth)) +
-        " last week. The model uses 30% of that change, adjusting the estimate " +
-        (growth >= 0 ? "up " : "down ") +
-        pct(Math.abs(growth * 0.3)) +
-        ".",
-    )
-  );
-}
 function moneyForecast() {
   const a = D.forecast,
     x = a[forecastIndex],
@@ -1991,46 +1354,6 @@ function moneyForecast() {
           fmt(x.confidence_high),
       ) +
       "</div>",
-  );
-}
-function rankedDishes() {
-  const from = moneyDates()[0].day,
-    items = new Map();
-  for (const t of D.till_lines) {
-    if (t.service_date < from) continue;
-    if (!items.has(t.sku))
-      items.set(t.sku, { sku: t.sku, sales: 0, units: 0, contribution: 0 });
-    const dish = items.get(t.sku);
-    dish.sales += +t.gross_till_kes;
-    dish.units += +t.paid_units;
-    dish.contribution += +t.gross_till_kes;
-  }
-  for (const t of D.production_batches)
-    if (t.service_date >= from && items.has(t.sku))
-      items.get(t.sku).contribution -= +t.ingredient_cost_kes;
-  return [...items.values()]
-    .filter((x) => x.units > 0)
-    .sort((x, y) => y[menuSort] - x[menuSort]);
-}
-function dishRows(limit) {
-  return (
-    rankedDishes()
-      .slice(0, limit)
-      .map((x) =>
-        row(
-          M[x.sku].offering,
-          menuSort === "units" ? x.units + " sold ›" : fmt(x[menuSort]) + " ›",
-          menuSort === "sales"
-            ? x.units + " sold · " + kes(x.contribution) + " contribution"
-            : (menuSort === "units" ? "" : x.units + " sold · ") +
-                kes(x.sales) +
-                " sales",
-          "",
-          x[menuSort] < 0 ? "down" : "",
-          attr("dish", x.sku),
-        ),
-      )
-      .join("") || p("No paid items in this period.")
   );
 }
 function moneyTips() {
@@ -2077,6 +1400,7 @@ function moneyTips() {
             "Confirm what’s already paid, then set aside the unpaid balance before placing another order.",
         ),
         link("Bills", "Check cash after bills"),
+        askButton("bills"),
       ),
     );
   }
@@ -2118,161 +1442,1255 @@ function moneyTips() {
           "See deliveries and affected dishes →",
           "link",
         ),
+        askButton("passata"),
       ),
     );
   }
   return box(
     wrap("flex")(title("Suggestions"), badge("As of " + dt(today().day))),
     tips.join("") || p("No upcoming bills or passata increases to review."),
-    details(
-      "Test a pizza price",
-      p(
-        "Compare the selling price with the recipe cost. This won’t change your menu.",
-      ) + btn("sku", "F040", "Open price simulator →", "link"),
+    view === "Money" ? link("Suggestions", "All suggestions") : "",
+  );
+}
+let spanMode = "day",
+  anchorDay = 59,
+  catalogType = "Food menu",
+  sortMode = "contribution",
+  focusSku = "F040",
+  topic = "",
+  dishOrigin = "Pricing";
+const spans = {
+  day: "Daily",
+  week: "Weekly",
+  month: "Monthly",
+  30: "30 days",
+  60: "60 days",
+  year: "Yearly",
+};
+function financePeriod(mode = spanMode, end = anchorDay) {
+  const d = D.days[end].day;
+  let start = end,
+    stop = end;
+  if (mode === "30" || mode === "60")
+    start = Math.max(0, end - Number(mode) + 1);
+  else if (mode === "week") {
+    const mon = end - ((new Date(d + "T12:00Z").getUTCDay() + 6) % 7);
+    start = Math.max(0, mon);
+    stop = Math.min(59, mon + 6);
+  } else if (mode === "month" || mode === "year") {
+    const prefix = d.slice(0, mode === "month" ? 7 : 4);
+    start = D.days.findIndex((x) => x.day.startsWith(prefix));
+    stop = D.days.findLastIndex((x) => x.day.startsWith(prefix));
+  }
+  return D.days.slice(start, stop + 1);
+}
+const moneyDates = () => financePeriod();
+function dateCaption(a) {
+  return (
+    (a.length === 1 ? dt(a[0].day) : dt(a[0].day) + " – " + dt(a.at(-1).day)) +
+    " 2026"
+  );
+}
+const inPeriod = (a, items) =>
+  items.filter(
+    (t) => t.service_date >= a[0].day && t.service_date <= a.at(-1).day,
+  );
+function dateTools(a) {
+  const from = D.days.indexOf(a[0]),
+    to = D.days.indexOf(a.at(-1)),
+    cal = ["year", "week", "month"].includes(spanMode),
+    step = cal ? 1 : a.length;
+  const earlier = cal ? from - 1 : to - step,
+    later = cal ? to + 1 : to + step;
+  const button = (n, t) =>
+    '<button data-anchor="' +
+    n +
+    '" ' +
+    (n < 0 || n > 59 || (spanMode === "30" && n < 29) ? "disabled" : "") +
+    ">" +
+    t +
+    "</button>";
+  return (
+    wrap("intervals")(
+      ...["day", "week", "month", "30", "60", "year"].map((k) =>
+        btn("spanmode", k, spans[k], spanMode === k ? "chosen" : ""),
+      ),
+    ) +
+    wrap("dateScope")(
+      button(earlier, "‹ Earlier"),
+      "<b>" + dateCaption(a) + "</b>",
+      button(later, "Later ›"),
+    ) +
+    (spanMode === "year"
+      ? p(
+          "Partial year · Only 60 trading days are available. No annual projection.",
+        )
+      : spanMode === "week" && a.length < 7
+        ? p("Partial calendar week · " + a.length + " days recorded.")
+        : spanMode === "month" && to === 59
+          ? p("October through the 30th · The 31st isn’t in the sample.")
+          : "")
+  );
+}
+const financialHead = (name, a) => lead(name, "Aviary · KES") + dateTools(a);
+function previous(a) {
+  const i = D.days.indexOf(a[0]);
+  return i >= a.length ? D.days.slice(i - a.length, i) : [];
+}
+function financialSummary(a) {
+  const s = sum(a, "sales"),
+    n = sum(a, "net"),
+    prior = previous(a),
+    delta = n - sum(prior, "net");
+  return hero(
+    wrap("flex")(
+      tag(n < 0 ? "Operating loss" : "Operating profit"),
+      link("Statement", "Full P&L"),
     ),
+    '<div class="moneyAmount ' +
+      tone(n) +
+      '"><span>KES</span> ' +
+      fmt(n) +
+      "</div>",
+    prior.length
+      ? p(signedValue(delta, 2) + " compared with " + dateCaption(prior))
+      : "",
+    wrap("moneyStrip")(
+      mini("Sales", "<b>" + fmt(s) + "</b>"),
+      mini("Costs + reserve", "<b>" + fmt(s - n) + "</b>"),
+      mini("Margin", "<b>" + pct(n / s) + "</b>"),
+    ),
+    p("Includes a 15% illustrative reserve."),
+    link("Sales", "Explore sales"),
+  );
+}
+function totalsBar(list, scale) {
+  return list
+    .map(([l, v, sub, action]) =>
+      wrap("quant")(
+        row(
+          l,
+          kes(v),
+          sub || "",
+          action ? "Open ›" : "",
+          v < 0 ? "down" : "",
+          action || "",
+        ),
+        bar(Math.abs(v), scale),
+      ),
+    )
+    .join("");
+}
+function resultStory(a) {
+  const prev = previous(a),
+    sales = sum(a, "sales"),
+    net = sum(a, "net"),
+    cost = sales - net;
+  if (!prev.length)
+    return p(
+      kes(sales) +
+        " in sales covered " +
+        pct(sales / cost) +
+        " of costs and reserve. Earlier records are unavailable for an equal comparison.",
+    );
+  const ds = sales - sum(prev, "sales"),
+    dc = cost - (sum(prev, "sales") - sum(prev, "net")),
+    change = ds - dc;
+  const movement = (v) =>
+    Math.abs(v) < 0.005
+      ? "held steady"
+      : (v < 0 ? "fell by " : "rose by ") + kes(Math.abs(v));
+  return (
+    title("The result " + movement(change)) +
+    p(
+      "Compared with " +
+        dateCaption(prev) +
+        ", sales " +
+        movement(ds) +
+        " and costs including the reserve " +
+        movement(dc) +
+        ".",
+    ) +
+    compareLine("KES", ["Earlier", "Selected", "Change"], "muted") +
+    [
+      ["Sales", sales, ds],
+      ["Costs", cost, dc],
+      ["Result", net, change],
+    ]
+      .map(([l, v, c]) =>
+        compareLine(
+          l,
+          [fmt(v - c, 0), fmt(v, 0), signedValue(c)],
+          l === "Result" ? "total" : "",
+        ),
+      )
+      .join("") +
+    p(
+      "Rounded to whole shillings. Both periods cover " +
+        a.length +
+        " trading " +
+        (a.length === 1 ? "day." : "days."),
+    )
+  );
+}
+function breakEven(a) {
+  const sales = sum(a, "sales"),
+    overhead = sum(a, "overhead"),
+    available = overhead + sum(a, "net");
+  if (available <= 0)
+    return box(
+      title("Break-even estimate"),
+      p(
+        "Sales did not cover variable costs. Check waste and pricing before projecting a break-even point.",
+      ),
+    );
+  const threshold = (overhead * sales) / available,
+    diff = sales - threshold;
+  return box(
+    tag("Planning estimate"),
+    title("Break-even sales · " + kes(Math.ceil(threshold))),
+    p(
+      "Sales were " +
+        kes(Math.abs(diff)) +
+        (diff < 0 ? " below" : " above") +
+        " this estimate. It assumes the same sales mix, ingredient, fee and reserve shares, with operating expenses unchanged.",
+    ),
+    link("Goals", "Review sales goal"),
+  );
+}
+function money() {
+  const a = moneyDates(),
+    s = sum(a, "sales"),
+    net = sum(a, "net"),
+    g = (k) => sum(a, k),
+    over = g("overhead"),
+    direct = g("food") + g("staff") + g("promo") + g("waste") + g("spoil"),
+    expenses = Object.entries(group(inPeriod(a, D.expenses), "category"))
+      .map(([k, v]) => [k, sum(v, "expense_kes")])
+      .sort((x, y) => y[1] - x[1]);
+  return (
+    financialHead("Profit & loss", a) +
+    pad(
+      hero(
+        tag(net < 0 ? "Operating loss" : "Operating profit"),
+        '<div class="moneyAmount ' + tone(net) + '">' + kes(net) + "</div>",
+        p(
+          kes(s) +
+            " in sales less " +
+            kes(s - net) +
+            " in costs and reserve. " +
+            pct(net / s) +
+            " operating margin.",
+        ),
+      ),
+      grid(
+        pad(
+          box(
+            title("Statement"),
+            row("Sales", kes(s), g("tickets") + " tickets"),
+            row("Ingredients sold", kes(g("food"))),
+            row("Staff meals", kes(g("staff"))),
+            row("Giveaways", kes(g("promo"))),
+            row(
+              "Waste & spoilage",
+              kes(g("waste") + g("spoil")),
+              "See what was lost",
+              "›",
+              "",
+              attr("go", "Waste"),
+            ),
+            row("<b>After ingredient costs</b>", kes(s - direct)),
+            row("Packaging & payment fees", kes(g("fees"))),
+            row("Operating expenses", kes(over)),
+            row("Result before reserve", kes(net + g("reserve"))),
+            row(
+              "Demo reserve",
+              kes(g("reserve")),
+              "15% of sales · Illustrative",
+            ),
+            row(
+              "<b>Operating result</b>",
+              kes(net),
+              "Before financing and income tax",
+              pct(net / s),
+              tone(net),
+            ),
+            p("Costs are deducted once. Figures use unrounded amounts."),
+          ),
+          box(title("Operating expenses"), totalsBar(expenses, over)),
+        ),
+        pad(
+          box(resultStory(a), askButton("profit")),
+          breakEven(a),
+          box(
+            title("Where each KES 100 went"),
+            totalsBar(
+              [
+                ["Ingredients & waste", (100 * direct) / s],
+                ["Operations", (100 * over) / s],
+                ["Fees", (100 * g("fees")) / s],
+                ["Reserve", (100 * g("reserve")) / s],
+              ],
+              100,
+            ),
+            p(
+              net < 0
+                ? "Costs exceeded each KES 100 in sales by " +
+                    kes((-100 * net) / s) +
+                    "."
+                : kes((100 * net) / s) + " remained per KES 100 in sales.",
+            ),
+          ),
+          box(
+            link("Sales", "See payment mix & tickets"),
+            "<br>",
+            link("Suggestions", "Review suggestions"),
+          ),
+        ),
+      ),
+    )
+  );
+}
+function sales() {
+  const a = moneyDates(),
+    lines = inPeriod(a, D.till_lines),
+    s = sum(a, "sales"),
+    n = sum(a, "tickets"),
+    by = (k) =>
+      Object.entries(group(lines, k))
+        .map(([key, v]) => [
+          key,
+          sum(v, "gross_till_kes"),
+          countBy(v, "ticket_id") + " tickets",
+        ])
+        .sort((x, y) => y[1] - x[1]),
+    hours = Object.entries(
+      group(
+        lines.map((x) => ({ ...x, h: x.time_eat.slice(0, 2) })),
+        "h",
+      ),
+    )
+      .map(([h, v]) => [h, countBy(v, "ticket_id"), sum(v, "gross_till_kes")])
+      .sort((x, y) => y[1] - x[1] || y[2] - x[2]);
+  const groups =
+    a.length <= 14
+      ? a.map((x) => [x])
+      : Array.from({ length: Math.ceil(a.length / 7) }, (_, i) =>
+          a.slice(i * 7, i * 7 + 7),
+        );
+  return (
+    financialHead("Sales", a) +
+    stats(
+      card("Sales", kes(s), dateCaption(a)),
+      card("Tickets", n, "Distinct till receipts"),
+      card("Average ticket", kes(s / n), "Sales divided by tickets"),
+    ) +
+    grid(
+      pad(
+        box(
+          title(a.length <= 14 ? "Sales by day" : "Sales in seven-day groups"),
+          p(
+            "Choose a date to see its tickets. Short groups use only recorded days.",
+          ),
+          groups
+            .map((v) => {
+              const val = sum(v, "sales"),
+                label =
+                  v.length === 1
+                    ? dt(v[0].day)
+                    : dt(v[0].day) + " – " + dt(v.at(-1).day);
+              const tickets = v
+                .map((x) =>
+                  row(
+                    dt(x.day),
+                    kes(x.sales),
+                    x.tickets + " tickets",
+                    "View ›",
+                    "",
+                    attr("inspect", D.days.indexOf(x)),
+                  ),
+                )
+                .join("");
+              return (
+                (v.length === 1
+                  ? tickets
+                  : details(label + " · " + kes(val), tickets)) +
+                bar(val, Math.max(...groups.map((t) => sum(t, "sales"))))
+              );
+            })
+            .join(""),
+        ),
+        box(
+          title("Busiest hours"),
+          p("Ranked by tickets · Nairobi time"),
+          hours
+            .map(
+              ([h, num, amount]) =>
+                row(
+                  h + ":00 – " + h + ":59",
+                  num + " tickets",
+                  "",
+                  kes(amount) + " sales",
+                ) + bar(num, hours[0][1]),
+            )
+            .join(""),
+        ),
+      ),
+      pad(
+        box(title("How customers paid"), totalsBar(by("tender"), s)),
+        box(title("Sales by channel"), totalsBar(by("channel"), s)),
+        box(
+          title("Keep exploring"),
+          jump("Dishes", "Dish performance"),
+          jump("Statement", "Profit & loss"),
+          jump("Goals", "Monthly sales target"),
+        ),
+      ),
+    )
+  );
+}
+function forecastEvidence(x) {
+  const dow = (d) => new Date(d + "T12:00Z").getUTCDay(),
+    a = D.days.filter((v) => dow(v.day) === dow(x.date)),
+    avg = sum(a, "sales") / a.length,
+    typical = sum(D.days, "sales") / D.days.length,
+    checks = sum(a, "tickets"),
+    basket = sum(a, "sales") / checks,
+    regular = sum(D.days, "tickets") / D.days.length;
+  const growth =
+    sum(D.days.slice(-7), "sales") / sum(D.days.slice(-14, -7), "sales") - 1;
+  const volume = ((checks / a.length - regular) * typical) / regular,
+    price = avg - typical - volume;
+  return { a, avg, typical, basket, checks, growth, volume, price };
+}
+function forecastWhy(x) {
+  const { a, avg, typical, checks, basket, volume, price, growth } =
+    forecastEvidence(x);
+  return (
+    p(
+      "The last " +
+        a.length +
+        " " +
+        x.day +
+        "s averaged " +
+        kes(avg) +
+        ", " +
+        pct(Math.abs(avg / typical - 1)) +
+        (avg >= typical ? " above" : " below") +
+        " a typical day.",
+    ) +
+    p(
+      "They averaged " +
+        fmt(checks / a.length, 1) +
+        " tickets at " +
+        kes(basket) +
+        " each. " +
+        (Math.abs(volume) > Math.abs(price)
+          ? (volume < 0 ? "Fewer" : "More") + " tickets"
+          : (price < 0 ? "Lower" : "Higher") + " spending per ticket") +
+        " explains most of the difference.",
+    ) +
+    p(
+      "Sales " +
+        (growth >= 0 ? "rose " : "fell ") +
+        pct(Math.abs(growth)) +
+        " last week. The forecast applies 30% of that change, moving the weekday average " +
+        (growth >= 0 ? "up " : "down ") +
+        pct(Math.abs(growth * 0.3)) +
+        ".",
+    )
+  );
+}
+function forecastAudit() {
+  const errors = [],
+    baseline = [];
+  for (let i = D.days.length - 28; i < D.days.length; i += 7) {
+    const history = D.days.slice(0, i),
+      growth =
+        sum(history.slice(-7), "sales") / sum(history.slice(-14, -7), "sales") -
+        1;
+    for (let j = i; j < i + 7; j++) {
+      const matches = history.filter((_, k) => (j - k) % 7 === 0),
+        avg = sum(matches, "sales") / matches.length;
+      const observed = D.days[j].sales;
+      errors.push(Math.abs(observed - Math.trunc(avg * (1 + growth * 0.3))));
+      baseline.push(Math.abs(observed - D.days[j - 7].sales));
+    }
+  }
+  const mean = (a) => a.reduce((n, v) => n + v, 0) / a.length;
+  return { error: mean(errors), baseline: mean(baseline) };
+}
+function forecast() {
+  const x = D.forecast[forecastIndex],
+    e = forecastEvidence(x),
+    audit = forecastAudit(),
+    peak = Math.max(...e.a.map((t) => t.sales)),
+    best = [...D.forecast].sort(
+      (a, b) => b.predicted_revenue - a.predicted_revenue,
+    )[0];
+  return (
+    lead("Revenue forecast", "31 Oct – 6 Nov 2026 · Sales estimates in KES") +
+    pad(
+      hero(
+        wrap("flex")(
+          title("Seven days · " + kes(sum(D.forecast, "predicted_revenue"))),
+          badge("Highest · " + best.day),
+        ),
+        p("Choose a bar for the sales history behind that day."),
+        '<div id="moneyForecast">' + moneyForecast() + "</div>",
+      ),
+      grid(
+        pad(
+          box(
+            title("What shaped " + x.day + "’s estimate?"),
+            row("Average trading day", kes(e.typical)),
+            row(
+              "Ticket count effect",
+              signedValue(e.volume, 2),
+              "At the usual average ticket",
+            ),
+            row(
+              "Spend per ticket effect",
+              signedValue(e.price, 2),
+              "At this weekday’s ticket count",
+            ),
+            row(x.day + " average", kes(e.avg)),
+            row(
+              "Recent trend",
+              signedValue(x.predicted_revenue - e.avg, 2),
+              "Includes whole-shilling rounding",
+            ),
+            row("<b>Expected sales</b>", kes(x.predicted_revenue)),
+            p(
+              "This explains the arithmetic. Bookings, weather and local events aren’t recorded.",
+            ),
+            askButton("forecast"),
+          ),
+          box(
+            title("How close was this method?"),
+            row(
+              "Average absolute miss",
+              kes(audit.error),
+              "Per day · Last 28 days",
+            ),
+            row(
+              "Repeating last week",
+              kes(audit.baseline),
+              "Average daily miss",
+            ),
+            p(
+              "Four historical seven-day forecasts used only earlier sales. " +
+                (audit.error < audit.baseline
+                  ? "The adjusted method had a smaller average error."
+                  : "Repeating last week did at least as well.") +
+                " This is a historical test, not a guarantee.",
+            ),
+          ),
+        ),
+        pad(
+          box(
+            title("Previous " + x.day + "s"),
+            e.a
+              .map(
+                (t) =>
+                  row(
+                    dt(t.day),
+                    kes(t.sales),
+                    t.tickets + " tickets",
+                    "",
+                    "",
+                    attr("inspect", D.days.indexOf(t)),
+                  ) + bar(t.sales, peak),
+              )
+              .join(""),
+          ),
+          box(
+            tag("Idea to test"),
+            title(
+              x.predicted_revenue > e.typical
+                ? "Prepare for a busier shift"
+                : "Keep the first batch small",
+            ),
+            p(
+              x.predicted_revenue > e.typical
+                ? "Compare confirmed bookings with earlier " +
+                    x.day +
+                    "s before adding a shift. Check the ingredients for likely bestsellers."
+                : "Check reservations and release the second batch only as tickets come in. Record leftovers and compare with the next " +
+                    x.day +
+                    ".",
+            ),
+            link("Pricing", "Check recipes"),
+          ),
+        ),
+      ),
+    )
+  );
+}
+function rankedDishes() {
+  const a = moneyDates(),
+    items = new Map();
+  for (const t of inPeriod(a, D.till_lines)) {
+    if (!items.has(t.sku))
+      items.set(t.sku, { sku: t.sku, sales: 0, units: 0, contribution: 0 });
+    const d = items.get(t.sku);
+    d.sales += +t.gross_till_kes;
+    d.units += +t.paid_units;
+    d.contribution += +t.gross_till_kes;
+  }
+  for (const t of inPeriod(a, D.production_batches))
+    if (items.has(t.sku))
+      items.get(t.sku).contribution -= +t.ingredient_cost_kes;
+  return [...items.values()]
+    .filter((x) => x.units > 0)
+    .sort((a, b) => b[sortMode] - a[sortMode]);
+}
+const itemLine = (l, v) =>
+  "<span><small>" + l + "</small><b>" + v + "</b></span>";
+function dishRows(limit, query = "") {
+  const a = rankedDishes().filter((x) =>
+    M[x.sku].offering.toLowerCase().includes(query.toLowerCase().trim()),
+  );
+  return (
+    a
+      .slice(0, limit)
+      .map((x, i) =>
+        btn(
+          "dish",
+          x.sku,
+          wrap("flex")(
+            "<b>" + (i + 1) + ". " + M[x.sku].offering + "</b>",
+            "<small>View ›</small>",
+          ) +
+            wrap("metricLine")(
+              itemLine("Units sold", x.units),
+              itemLine("Sales", fmt(x.sales)),
+              itemLine("Ingredients", fmt(x.sales - x.contribution)),
+              itemLine("Left", fmt(x.contribution)),
+            ),
+          "dishLine",
+        ),
+      )
+      .join("") || p("No paid sales.")
+  );
+}
+const dishGuide = () =>
+  p(
+    "Left = sales minus batch ingredients, including free and discarded portions. Fees and operating expenses still have to come out.",
+  );
+function dishMap() {
+  const a = moneyDates(),
+    rank = rankedDishes(),
+    best = rank[0],
+    low = [...rank].sort((x, y) => x.contribution - y.contribution)[0],
+    labels = {
+      contribution: "Left after ingredients",
+      sales: "Sales",
+      units: "Units sold",
+    };
+  return (
+    financialHead("Dish performance", a) +
+    wrap("grid dishView")(
+      box(
+        title("Rank by"),
+        chips(
+          ...Object.entries(labels).map(([k, v]) =>
+            btn("rankby", k, v, k === sortMode ? "active" : ""),
+          ),
+        ),
+        dishGuide(),
+        '<input type="search" id="dishFilter" aria-label="Find a sold item" placeholder="Find a sold dish or drink"><div id="rankList">' +
+          dishRows() +
+          "</div>",
+      ),
+      pad(
+        hero(
+          tag("Top item · " + labels[sortMode]),
+          title(M[best.sku].offering),
+          p(
+            best.units +
+              " sold for " +
+              kes(best.sales) +
+              ". Ingredients cost " +
+              kes(best.sales - best.contribution) +
+              ", leaving " +
+              kes(best.contribution) +
+              ".",
+          ),
+          btn("dish", best.sku, "See the breakdown →", "link"),
+        ),
+        box(
+          title("Lowest total contribution"),
+          p(
+            M[low.sku].offering +
+              " left " +
+              kes(low.contribution) +
+              " across " +
+              low.units +
+              " sold. Check volume and cost per serving before changing the price.",
+          ),
+          btn("dish", low.sku, "Review this item →", "link"),
+        ),
+        box(link("Pricing", "Browse menu prices and recipes")),
+      ),
+    )
+  );
+}
+function dishPage() {
+  const m = M[focusSku],
+    a = moneyDates(),
+    d = rankedDishes().find((x) => x.sku === focusSku),
+    v = +m.menu_price_kes,
+    c = +m.standard_food_kes;
+  sku = focusSku;
+  return (
+    lead(
+      m.offering,
+      m.section + " · " + m.sku + " · " + m.source_doc + " p. " + m.source_page,
+    ) +
+    wrap("grid recipeView")(
+      pad(
+        hero(
+          tag("One standard serving"),
+          row("Menu price", v ? kes(v) : "Price missing"),
+          row("Ingredients", kes(c)),
+          row(
+            "<b>Left before other costs</b>",
+            v ? kes(v - c) : "—",
+            "",
+            v ? pct(1 - c / v) : "",
+          ),
+          p(
+            "This estimate uses the recipe. Actual batch costs vary with waste and giveaways.",
+          ),
+        ),
+        box(
+          title(dateCaption(a)),
+          d
+            ? row("Units sold", d.units) +
+                row("Sales", kes(d.sales)) +
+                row("Actual batch ingredients", kes(d.sales - d.contribution)) +
+                row("Left after ingredients", kes(d.contribution)) +
+                p(
+                  "That’s " +
+                    kes(d.contribution / d.units) +
+                    " per paid serving, before fees and overhead.",
+                )
+            : p("No paid sales for this selection."),
+          link("Dishes", "Compare dishes"),
+        ),
+        box(
+          title("Try a different price"),
+          field("price", "Selling price in KES", v || "", 1, 1000000),
+          '<div id="outcome"></div>',
+          p("Preview only. A price change can also change demand."),
+          link("Goals", "Set pricing goals"),
+        ),
+      ),
+      box(
+        title("Recipe & portions"),
+        portionControl(),
+        p(
+          "Uses closing counts on 30 Oct. A missing count requires a physical check.",
+        ),
+        link("Pricing", "Browse all recipes"),
+      ),
+    )
+  );
+}
+function pricing() {
+  return (
+    lead(
+      "Menu & recipes",
+      D.menu.length +
+        " menu entries · Food and drinks include separate sizes and variants.",
+    ) +
+    pad(
+      box(
+        wrap("flex")(title("Choose a menu"), link("Goals", "Pricing goals")),
+        chips(
+          ...["Food menu", "Drinks menu"].map((k) =>
+            btn(
+              "catalog",
+              k,
+              k + " · " + D.menu.filter((x) => x.source_doc === k).length,
+              catalogType === k ? "active" : "",
+            ),
+          ),
+        ),
+        p(
+          "Compare the printed price with ingredients for one standard serving. Select an item for its recipe, actual sales and price test.",
+        ),
+        '<input type="search" id="findMenu" aria-label="Search selected menu" placeholder="Search by name, section or code"><div id="menuResults">' +
+          menuRows("") +
+          "</div>",
+      ),
+    )
+  );
+}
+function menuRows(q) {
+  const list = D.menu.filter(
+    (x) =>
+      x.source_doc === catalogType &&
+      [x.sku, x.offering, x.section]
+        .join(" ")
+        .toLowerCase()
+        .includes(q.trim().toLowerCase()),
+  );
+  return (
+    Object.entries(group(list, "section"))
+      .map(([k, items]) =>
+        details(
+          k + " · " + items.length,
+          items
+            .map((m) => {
+              const v = +m.menu_price_kes,
+                c = +m.standard_food_kes;
+              return btn(
+                "dish",
+                m.sku,
+                wrap("flex")(
+                  "<b>" + m.offering + "</b>",
+                  "<small>Recipe ›</small>",
+                ) +
+                  wrap("metricLine")(
+                    itemLine("Price", v ? fmt(v) : "Missing"),
+                    itemLine("Ingredients", fmt(c)),
+                    itemLine("Left", v ? fmt(v - c) : "—"),
+                    itemLine("Margin", v ? pct(1 - c / v) : "—"),
+                  ),
+                "dishLine",
+              );
+            })
+            .join(""),
+        ).replace(
+          "<details>",
+          q.trim() || items === list ? "<details open>" : "<details>",
+        ),
+      )
+      .join("") || p("No match in this menu. Try the other menu.")
+  );
+}
+function waste() {
+  const a = moneyDates(),
+    b = inPeriod(a, D.production_batches),
+    lost = sum(a, "waste") + sum(a, "spoil"),
+    voluntary = sum(a, "staff") + sum(a, "promo"),
+    categories = [
+      ["Kitchen discards", "discard_food_kes", "discarded_units"],
+      ["Staff meals", "staff_food_kes", "staff_units"],
+      ["Giveaways", "food_on_free_kes", "free_units"],
+    ];
+  return (
+    financialHead("Waste & giveaways", a) +
+    grid(
+      pad(
+        hero(
+          tag("Lost to waste"),
+          title(kes(lost)),
+          p(
+            "Kitchen discards cost " +
+              kes(sum(a, "waste")) +
+              " and spoiled stock cost " +
+              kes(sum(a, "spoil")) +
+              ". These costs are already in the P&L.",
+          ),
+          askButton("waste"),
+        ),
+        box(
+          title("Cost by destination"),
+          totalsBar(
+            [
+              ["Discarded portions", sum(a, "waste")],
+              ["Store spoilage", sum(a, "spoil")],
+              ["Staff meals", sum(a, "staff")],
+              ["Giveaways", sum(a, "promo")],
+            ],
+            lost + voluntary || 1,
+          ),
+          p(
+            kes(voluntary) +
+              " went to staff meals and promotions. These are separate from waste.",
+          ),
+        ),
+      ),
+      pad(
+        ...categories.map(([label, cost, units]) => {
+          const records = b
+            .filter((x) => +x[units] > 0)
+            .sort((x, y) => y[cost] - x[cost]);
+          return box(
+            title(label),
+            p(sum(records, units) + " portions · " + kes(sum(records, cost))),
+            records
+              .map((t) =>
+                row(
+                  M[t.sku].offering,
+                  kes(t[cost]),
+                  dt(t.service_date) + " · " + t[units] + " portions",
+                  "Recipe ›",
+                  "",
+                  attr("dish", t.sku),
+                ),
+              )
+              .join("") || p("None recorded."),
+          );
+        }),
+        box(
+          title("Spoilage by day"),
+          a
+            .filter((t) => t.spoil > 0)
+            .map((t) => row(dt(t.day), kes(t.spoil)))
+            .join("") || p("None recorded."),
+        ),
+      ),
+    )
+  );
+}
+function goals() {
+  const a = financePeriod("month", 59),
+    s = sum(a, "sales"),
+    left = sim.goal - s;
+  return (
+    lead("Money goals", "Only sales and menu pricing · Saved on this device") +
+    grid(
+      box(
+        title("Monthly sales"),
+        p(
+          "The total you want to sell before expenses. The starting goal is a demo assumption.",
+        ),
+        field("goal", "Monthly goal in KES", sim.goal, 1),
+        bar(s, sim.goal),
+        row(
+          "October through the 30th",
+          kes(s),
+          pct(s / sim.goal) + " of saved goal",
+          kes(Math.abs(left)) + (left > 0 ? " to go" : " above goal"),
+        ),
+      ),
+      box(
+        title("What should each plate keep?"),
+        p(
+          "Choose the share of the selling price left after paying for ingredients. It still needs to cover rent, staff and fees.",
+        ),
+        field(
+          "margin",
+          "Share left after ingredients (%)",
+          prefs.margin,
+          1,
+          99,
+          1,
+        ),
+        '<div id="example">' + marginExample(prefs.margin) + "</div>",
+      ),
+    ) +
+    chips(
+      btn("save", 1, "Save money goals", "primary"),
+      btn("reset", 1, "Reset money goals"),
+    ) +
+    '<p id="saved" role="status"></p>'
+  );
+}
+function marginExample(n) {
+  return n >= 1 && n <= 99
+    ? p(
+        "On a KES 1,000 dish, allow up to " +
+          kes(10 * (100 - n)) +
+          " for ingredients. That leaves " +
+          kes(10 * n) +
+          " before other expenses.",
+      )
+    : "";
+}
+function settings() {
+  return (
+    lead(
+      "Store · Par levels",
+      "Par is how much you want on hand after restocking.",
+    ) +
+    grid(
+      box(
+        title("Delivery time plus a buffer"),
+        p(
+          "A three-day buffer means keeping three extra days of expected use in case delivery slips. It doesn’t mean only three days of stock.",
+        ),
+        field("buffer", "Extra days to keep", prefs.buffer, 0, 30, 1),
+        '<div id="parExample">' + parExample(prefs.buffer) + "</div>",
+        p(
+          "The supplier’s usual cycle approximates delivery time. Reduce the buffer for perishables if they would spoil. Manual ingredient targets take priority.",
+        ),
+        chips(
+          btn("save", 1, "Save buffer", "primary"),
+          btn("reset", 1, "Restore 3 days"),
+        ),
+        '<p id="saved" role="status"></p>',
+      ),
+      box(
+        title("Individual targets"),
+        p(
+          "Open an ingredient to check its use, delivery cycle, recipe limits and order quantity.",
+        ),
+        link("Stock", "Choose an ingredient"),
+        Object.entries(prefs.par)
+          .filter(([id]) => S[id])
+          .map(([id, v]) =>
+            row(
+              S[id].ingredient,
+              fmt(v) + " " + S[id].recipe_unit,
+              "Custom target",
+              "Edit ›",
+              "",
+              attr("item", id),
+            ),
+          )
+          .join(""),
+      ),
+    )
+  );
+}
+function parExample(n) {
+  return n >= 0 && n <= 30
+    ? p(
+        "Example · Using 2 kg daily with a 4-day delivery cycle means 8 kg until delivery plus " +
+          fmt(2 * n) +
+          " kg spare. Suggested par is " +
+          fmt(2 * (4 + n)) +
+          " kg.",
+      )
+    : "";
+}
+function plateImpact(x) {
+  const recipes = D.recipes.filter(
+    (r) =>
+      r.ingredient_id === x.item_id &&
+      +r.standard_raw_qty > 0 &&
+      r.unit === x.recipe_unit,
+  );
+  if (!recipes.length) return "";
+  return details(
+    "Dishes depending on this item · " + recipes.length,
+    p(
+      "Maximum whole servings from this ingredient alone. Other ingredients and shared demand can lower the number.",
+    ) +
+      recipes
+        .map((r) =>
+          row(
+            M[r.sku].offering,
+            Math.floor(x.qty / r.standard_raw_qty) + " servings",
+            fmt(r.standard_raw_qty) + " " + r.unit + " per order",
+            "Check recipe ›",
+            "",
+            attr("sku", r.sku),
+          ),
+        )
+        .join(""),
+  );
+}
+const askButton = (k) => btn("explain", k, "Ask OS →", "link explain");
+function explanation(k) {
+  const a = moneyDates(),
+    b = inPeriod(a, D.production_batches);
+  if (k === "profit") {
+    const sales = sum(a, "sales"),
+      net = sum(a, "net");
+    return (
+      title("What did we keep?") +
+      p(
+        dateCaption(a) +
+          " · " +
+          kes(sales) +
+          " in sales less " +
+          kes(sales - net) +
+          " in costs and the reserve left " +
+          kes(net) +
+          ". Operating expenses alone used " +
+          pct(sum(a, "overhead") / sales) +
+          " of sales.",
+      ) +
+      link("Statement", "See the full statement")
+    );
+  }
+  if (k === "forecast") {
+    const x = D.forecast[forecastIndex];
+    return (
+      title("Why " + x.day + "?") +
+      forecastWhy(x) +
+      link("Forecast", "Check earlier sales")
+    );
+  }
+  if (k === "waste") {
+    const top = [...b].sort(
+      (x, y) => y.discard_food_kes - x.discard_food_kes,
+    )[0];
+    return (
+      title("What was lost?") +
+      p(
+        dateCaption(a) +
+          " · " +
+          kes(sum(a, "waste")) +
+          " in discarded portions and " +
+          kes(sum(a, "spoil")) +
+          " in spoilage. " +
+          (+top?.discard_food_kes > 0
+            ? "The largest discarded batch was " +
+              M[top.sku].offering +
+              " on " +
+              dt(top.service_date) +
+              ", costing " +
+              kes(top.discard_food_kes) +
+              ". Compare portions prepared with tickets before adjusting prep."
+            : "No discarded portions were recorded."),
+      ) +
+      link("Waste", "See costs")
+    );
+  }
+  if (k === "bills")
+    return (
+      title("How much should I set aside?") +
+      p(
+        kes(sum(due(), "open_payable_kes")) +
+          " falls inside your reminder window. Total unpaid invoices are " +
+          kes(sum(bills(), "open_payable_kes")) +
+          ". Enter your available balance to check what remains.",
+      ) +
+      link("Bills", "Check cash after bills")
+    );
+  if (k === "passata")
+    return (
+      title("Why check the supplier first?") +
+      p(
+        "The price change applies to future purchases. The cost of an existing batch stays on its original invoice. Check how much each recipe uses before deciding whether the change justifies a menu adjustment.",
+      ) +
+      btn("evidence", "passata", "Show the calculation →", "link")
+    );
+  return "";
+}
+function suggestions() {
+  const a = moneyDates(),
+    loss = sum(a, "waste") + sum(a, "spoil"),
+    net = sum(a, "net");
+  return (
+    lead(
+      "Suggestions",
+      "Current bills and prices · Performance for " + dateCaption(a),
+    ) +
+    grid(
+      moneyTips(),
+      pad(
+        box(
+          tag("Operating result"),
+          title(net < 0 ? "Check the shortfall" : "Check what remains"),
+          p(
+            (net < 0
+              ? "Costs exceeded sales by "
+              : "Sales exceeded costs by ") +
+              kes(Math.abs(net)) +
+              ". Review the biggest expense lines before changing menu prices.",
+          ),
+          link("Statement", "Open P&L"),
+          askButton("profit"),
+        ),
+        box(
+          tag("Waste"),
+          title(kes(loss) + " lost"),
+          p(
+            "Discarded portions and spoiled ingredients reduce the result. Check the affected batches before trimming prep. Staff meals and promotions are tracked separately.",
+          ),
+          link("Waste", "Trace costs"),
+          askButton("waste"),
+        ),
+        box(
+          tag("Idea to test"),
+          title("Plan the next shift"),
+          p(
+            "Compare bookings with the weekday estimate before changing prep. Record unused portions so you can check the decision afterward.",
+          ),
+          link("Forecast", "Review forecast"),
+          askButton("forecast"),
+        ),
+      ),
+    )
   );
 }
 function moneyHub() {
   const a = moneyDates();
   return (
-    lead(
-      "Money",
-      (windowDays === 1 ? "Friday, " : dt(a[0].day) + " – ") +
-        dt(today().day) +
-        " 2026 · KES",
-      wrap("tabs moneyPeriods")(
-        ...[1, 7, 30, 60].map((n) =>
-          btn(
-            "window",
-            n,
-            n === 1 ? "Today" : n + " days",
-            windowDays === n ? "active" : "",
-          ),
-        ),
-      ),
-    ) +
+    financialHead("Money", a) +
     wrap("stack moneyMain")(
-      grid(moneyProfit(a), drawerSummary()),
+      grid(financialSummary(a), drawerSummary()),
       box(
         wrap("flex")(
           title("Revenue forecast"),
-          btn("go", "Forecast", "Full forecast →", "textAction"),
+          link("Forecast", "Full forecast"),
         ),
-        p(
-          dt(D.forecast[0].date) +
-            " – " +
-            dt(D.forecast.at(-1).date) +
-            " · Choose a day to see why",
-        ),
+        p("31 Oct – 6 Nov · Choose a day to see why"),
         '<div id="moneyForecast">' + moneyForecast() + "</div>",
       ),
       grid(
         box(
-          wrap("flex")(
-            title("Dish performance"),
-            selectField(
-              "rank",
-              ["Contribution", "Sales", "Units"],
-              menuSort[0].toUpperCase() + menuSort.slice(1),
-            ).replace('aria-label="rank"', 'aria-label="Rank dishes"'),
-          ),
+          wrap("flex")(title("Dish performance"), link("Dishes", "All dishes")),
           p(
-            "Contribution is sales less batch ingredients, before fees and overhead.",
+            "Ranked by the amount left after ingredients, before fees and overhead. All figures in KES.",
           ),
-          '<div id="dishRank">' + dishRows(4) + "</div>",
-          btn("alldishes", 1, "All menu items sold →", "link"),
+          dishRows(3),
         ),
         moneyTips(),
       ),
       box(
         title("Money tools"),
         chips(
-          go("Sales", "Sales & tickets"),
-          go("Statement", "P&L history"),
-          go("Dishes", "Menu analysis"),
-          go("Pricing", "Pricing"),
-          go("Prices", "Supplier prices"),
-          go("Waste"),
-          go("Targets"),
+          go("Sales", "Sales & busy hours"),
+          go("Statement", "Profit & loss"),
+          go("Pricing", "Menu & recipes"),
+          go("Waste", "Waste & giveaways"),
+          go("Goals", "Money goals"),
+          go("Bills", "Cash after bills"),
+          go("Suggestions"),
         ),
       ),
-      details("Monthly comparisons, targets and busiest hours", moneyHistory()),
     )
   );
 }
 function moneyClick(d) {
-  if (d.window) {
-    windowDays = +d.window;
+  if (d.whyday != null) {
+    forecastIndex = +d.whyday;
+    selectView("Forecast");
+    return true;
+  }
+  if (d.spanmode || d.anchor != null) {
+    if (d.spanmode) {
+      spanMode = d.spanmode;
+      anchorDay = 59;
+    } else anchorDay = +d.anchor;
     render();
     return true;
   }
-  if (d.ledger) {
-    const a = moneyDates();
-    openPane(
-      tag(dt(a[0].day) + " – " + dt(today().day) + " · KES") +
-        title("Profit & loss") +
-        statement(a) +
-        details(
-          "Daily results",
-          a
-            .map((x) =>
-              row(
-                dt(x.day),
-                kes(x.net),
-                kes(x.sales) + " sales",
-                "View ›",
-                tone(x.net),
-                attr("inspect", D.days.indexOf(x)),
-              ),
-            )
-            .join(""),
-        ),
-    );
+  if (d.explain) {
+    topic = d.explain;
+    selectView("Ask OS");
+    return true;
+  }
+  if (d.catalog) {
+    catalogType = d.catalog;
+    render();
+    return true;
+  }
+  if (d.dish) {
+    dishOrigin = view;
+    focusSku = d.dish;
+    selectView("Dish");
+    return true;
+  }
+  if (d.rankby) {
+    sortMode = d.rankby;
+    render();
     return true;
   }
   if (d.outlook != null) {
     forecastIndex = +d.outlook;
-    $("#moneyForecast").innerHTML = moneyForecast();
+    if (view === "Forecast") render();
+    else $("#moneyForecast").innerHTML = moneyForecast();
     $("#moneyForecast [aria-pressed=true]").focus({ preventScroll: true });
-    return true;
-  }
-  if (d.alldishes) {
-    openPane(
-      title("All menu items sold") +
-        p(
-          windowDays +
-            " day" +
-            (windowDays === 1 ? "" : "s") +
-            " · Ranked by " +
-            menuSort,
-        ) +
-        dishRows(),
-    );
-    return true;
-  }
-  if (d.dish) {
-    const x = rankedDishes().find((t) => t.sku === d.dish);
-    openPane(
-      tag(windowDays === 1 ? "Today" : "Last " + windowDays + " days") +
-        title(M[x.sku].offering) +
-        row("Sales", kes(x.sales), x.units + " paid units") +
-        row(
-          "Batch ingredients",
-          kes(x.sales - x.contribution),
-          "Includes free and unsold portions",
-        ) +
-        row(
-          "Contribution",
-          kes(x.contribution),
-          "Before fees and overhead",
-          "",
-          tone(x.contribution),
-        ) +
-        chips(
-          btn("sku", x.sku, "Recipe & price"),
-          btn("alldishes", 1, "All items"),
-        ),
-    );
     return true;
   }
   if (d.evidence === "passata") {
@@ -2321,66 +2739,6 @@ function moneyClick(d) {
   return false;
 }
 
-function moneyHistory() {
-  const a = days(),
-    sales = sum(a, "sales"),
-    food = ["food", "staff", "waste", "spoil", "promo"].reduce(
-      (v, k) => v + sum(a, k),
-      0,
-    ),
-    hours = Object.entries(
-      group(
-        D.till_lines
-          .filter(range)
-          .map((t) => ({ ...t, h: t.time_eat.slice(0, 2) })),
-        "h",
-      ),
-    )
-      .map(([h, v]) => [h, countBy(v, "ticket_id"), sum(v, "gross_till_kes")])
-      .sort((a, b) => b[1] - a[1]),
-    goal = sim.goal * (period ? 1 : 2);
-  return (
-    lead("History", span(), tabs()) +
-    moneyComparison(a, sales, food, goal) +
-    grid(
-      pad(
-        box(
-          title("Busiest hours"),
-          p("By number of tickets · Nairobi time"),
-          hours
-            .slice(0, 5)
-            .map(
-              ([h, n, s]) =>
-                row(h + ":00 – " + h + ":59", kes(s), n + " tickets") +
-                bar(n, hours[0][1]),
-            )
-            .join(""),
-        ),
-        box(
-          title("How customers paid"),
-          payments(),
-          link("Cash", "Check the drawer"),
-        ),
-      ),
-      pad(
-        box(
-          title("Where the money went"),
-          statement(a),
-          link("Statement", "Full profit and loss"),
-        ),
-        box(
-          title("Check a decision"),
-          jump("Dishes", "Dish performance"),
-          jump("Pricing", "Test menu prices"),
-          jump("Prices", "Supplier price changes"),
-          jump("Bills", "Cash after bills"),
-          jump("Forecast", "Next week’s sales"),
-          jump("Waste", "Waste & giveaways"),
-        ),
-      ),
-    )
-  );
-}
 function billsView() {
   let owed = sum(bills(), "open_payable_kes");
   return (
@@ -2434,48 +2792,6 @@ function priceTrends() {
           ),
         )
         .join(""),
-    )
-  );
-}
-function dishMap() {
-  let a = D.menu.filter((x) => x.sold),
-    gridRow = (m) =>
-      row(
-        m.offering,
-        kes(m.gross - m.cost),
-        m.sold + " paid · " + kes(m.gross) + " sales",
-        "Recipe ›",
-        tone(m.gross - m.cost),
-        attr("sku", m.sku),
-      );
-  return (
-    sub(
-      "Dish performance",
-      "60 days · Sales less actual batch ingredients, before fees and overhead",
-    ) +
-    grid(
-      box(
-        title("Most ordered"),
-        a
-          .slice()
-          .sort((x, y) => y.sold - x.sold || y.gross - x.gross)
-          .slice(0, 12)
-          .map(gridRow)
-          .join(""),
-      ),
-      box(
-        title("Lowest contribution"),
-        p(
-          "Review recipe cost, discarded portions and giveaways before changing a price.",
-        ),
-        a
-          .slice()
-          .sort((x, y) => x.gross - x.cost - (y.gross - y.cost))
-          .slice(0, 12)
-          .map(gridRow)
-          .join(""),
-        link("Pricing", "All recipes & prices"),
-      ),
     )
   );
 }
@@ -2907,7 +3223,8 @@ function settingsHub() {
       box(
         title("Restaurant"),
         jump("Restaurant", "Restaurant & permits"),
-        jump("Targets", "Sales, food cost & stock targets"),
+        jump("Goals", "Sales and pricing goals"),
+        jump("Targets", "Store par levels"),
         jump("Notifications", "Notifications"),
         jump("Report settings", "Report schedule"),
         jump("Language", "Language"),
@@ -3083,6 +3400,8 @@ function moreHub() {
     sub("All tools", "Operations and owner tools") +
     chips(
       go("Ask OS", "Ask Aviary"),
+      go("Suppliers"),
+      go("Suggestions"),
       go("Reports"),
       go("Forecast"),
       go("Orders"),
@@ -3148,6 +3467,13 @@ function askRecords(q) {
       )
       .sort((a, b) => b[k].length - a[k].length);
   if (!s) return "";
+  const weekday = D.forecast.find((x) => s.includes(x.day.toLowerCase()));
+  if (weekday)
+    return (
+      title(weekday.day + " · " + kes(weekday.predicted_revenue)) +
+      forecastWhy(weekday) +
+      btn("whyday", D.forecast.indexOf(weekday), "See full forecast →", "link")
+    );
   if (/forecast|next week|tomorrow/.test(s)) {
     match =
       "Next week’s estimated sales are " +
@@ -3237,12 +3563,11 @@ function selectView(name, back = false) {
   if (view === "Ask OS") {
     let q = $("#askInput")?.value.toLowerCase() || "";
     period = q.includes("sep") ? 1 : q.includes("oct") ? 2 : 0;
-    if (name === "Money" && period === 1) {
-      name = "Statement";
-      history.replaceState({ page: name }, "", "#Statement");
+    if (!topic && !back && ["Money", "Waste"].includes(name)) {
+      spanMode = period ? "month" : /today|yesterday/.test(q) ? "day" : "60";
+      anchorDay = period === 1 ? 29 : q.includes("yesterday") ? 58 : 59;
     }
-    if (name === "Money")
-      windowDays = period === 2 ? 30 : q.includes("today") ? 1 : 60;
+    topic = "";
     scope = q.includes("yesterday") ? 58 : 59;
   }
   if (name === "Handovers") {
@@ -3251,8 +3576,6 @@ function selectView(name, back = false) {
   }
   if (name === "Stock") filter = "Top up";
   if (name === "Cash" && view !== "Ask OS") scope = 59;
-  if (name === "Sales" && !days().includes(D.days[day]))
-    day = days().includes(today()) ? 59 : 29;
   view = name;
   render();
   scrollTo(0, 0);
@@ -3322,6 +3645,8 @@ function handle(d) {
     save();
     persist();
     period = 0;
+    spanMode = "day";
+    anchorDay = 59;
     day = scope = 59;
     selectView("Home");
     return true;
@@ -3377,7 +3702,10 @@ function ownerRender() {
   const extra = {
     Home: dashboard,
     Money: moneyHub,
-    Sales: home,
+    Sales: sales,
+    Goals: goals,
+    Suggestions: suggestions,
+    Dish: dishPage,
     Statement: money,
     Stock: stockPage,
     More: moreHub,
@@ -3401,7 +3729,10 @@ function ownerRender() {
   const moneyViews = [
       "Sales",
       "Statement",
-      "Prices",
+      "Goals",
+      "Suggestions",
+      "Dish",
+      "Waste",
       "Dishes",
       "Bills",
       "Pricing",
@@ -3418,12 +3749,19 @@ function ownerRender() {
       "Waste",
       "Suppliers",
     ];
-  let parent = moneyViews.includes(view)
-    ? "Money"
-    : stockViews.includes(view)
-      ? "Stock"
-      : "More";
-  let nav = pages.includes(view) ? view : parent;
+  let parent =
+    view === "Prices"
+      ? "Suppliers"
+      : view === "Targets"
+        ? "Stock"
+        : view === "Dish"
+          ? dishOrigin
+          : moneyViews.includes(view)
+            ? "Money"
+            : stockViews.includes(view)
+              ? "Stock"
+              : "More";
+  let nav = view === "Dish" ? "Money" : pages.includes(view) ? view : parent;
   $("nav").innerHTML = pages
     .map((x, i) =>
       btn(
@@ -3494,7 +3832,7 @@ function ownerRender() {
 }
 function render() {
   let f = {
-    Home: home,
+    Home: dashboard,
     Money: money,
     "Ask OS": askPage,
     Stock: stockPage,
@@ -3513,6 +3851,7 @@ function render() {
       ? ""
       : btn("go", parent, "‹ " + parent, "back")) + content;
   if ($("#query")) matches();
+  if (view === "Dish") priceCheck();
 }
 function openPane(html) {
   pane.innerHTML = html;
@@ -3523,6 +3862,14 @@ document.onkeydown = (e) => {
   if (e.key === "Enter" && e.target.id === "askInput") handle({ act: "ask" });
 };
 document.oninput = (e) => {
+  if (e.target.id === "dishFilter")
+    $("#rankList").innerHTML = dishRows(undefined, e.target.value);
+  if (e.target.id === "findMenu")
+    $("#menuResults").innerHTML = menuRows(e.target.value);
+  if (e.target.id === "margin")
+    $("#example").innerHTML = marginExample(+e.target.value);
+  if (e.target.id === "buffer")
+    $("#parExample").innerHTML = parExample(+e.target.value);
   if (e.target.id === "portions")
     $("#portionList").innerHTML = portionCheck(e.target.valueAsNumber);
   if (e.target.id === "lookup") lookup(e.target.value);
@@ -3544,11 +3891,6 @@ document.oninput = (e) => {
   }
 };
 document.onchange = (e) => {
-  if (e.target.id === "rank") {
-    menuSort = e.target.value.toLowerCase();
-    $("#dishRank").innerHTML = dishRows(4);
-    return;
-  }
   if (e.target.id === "scope") {
     scope = +e.target.value;
     render();
@@ -3617,19 +3959,17 @@ document.onclick = (e) => {
     selectView(d.go);
     return;
   }
-  if (d.result != null) {
-    const a = days();
-    day = D.days.indexOf(a[+d.result]);
-    $("#dailyResult").innerHTML = profitBars(a);
-    const next = b.getAttribute("aria-label");
-    (next?.endsWith("day")
-      ? $("#dailyResult [aria-label='" + next + "']")
-      : $("#dailyResult [aria-pressed=true]")
-    ).focus({ preventScroll: true });
-    return;
-  }
   if (handle(d)) return;
   if (d.sku) {
+    if (
+      ["Money", "Pricing", "Dishes", "Suggestions", "Waste", "Dish"].includes(
+        view,
+      )
+    ) {
+      focusSku = d.sku;
+      selectView("Dish");
+      return;
+    }
     sku = d.sku;
     openPane(recipe());
     priceCheck();
@@ -3641,7 +3981,7 @@ document.onclick = (e) => {
   }
   if (d.inspect != null) {
     day = +d.inspect;
-    if (!days().includes(D.days[day])) period = 0;
+
     if (view !== "Money") render();
     openPane(daily());
     return;
@@ -3675,40 +4015,35 @@ document.onclick = (e) => {
     return;
   }
   if (d.save || d.reset) {
+    const store = view === "Targets";
     if (d.reset) {
-      prefs = structuredClone(defaults);
-      sim.goal = seed.goal;
-    } else {
-      if (!["#buffer", "#margin", "#goal"].every((k) => $(k).reportValidity()))
-        return;
-      sim.goal = +$("#goal").value;
+      if (store) prefs.buffer = defaults.buffer;
+      else {
+        prefs.margin = defaults.margin;
+        sim.goal = seed.goal;
+      }
+    } else if (store) {
+      if (!$("#buffer").reportValidity()) return;
       prefs.buffer = +$("#buffer").value;
+    } else {
+      if (!$("#margin").reportValidity() || !$("#goal").reportValidity())
+        return;
       prefs.margin = +$("#margin").value;
+      sim.goal = +$("#goal").value;
     }
-    delete sim.decisions.order;
-    persist();
+    if (store) delete sim.decisions.order;
     save();
+    persist();
     render();
     $("#saved").textContent = d.reset
-      ? "Demo settings restored."
-      : "Saved for this browser.";
+      ? "Defaults restored."
+      : "Saved on this device.";
     return;
   }
-  if (d.period != null) {
-    period = +d.period;
-    day = period === 1 ? 29 : 59;
-  } else if (d.day != null) day = +d.day;
+  if (d.day != null) day = +d.day;
   else if (d.filter) filter = d.filter;
   else if (d.ask != null) question = +d.ask;
   else return;
-  if (d.period != null && view === "Money") {
-    const historyPanel = b.closest("details");
-    historyPanel.innerHTML =
-      "<summary>Monthly comparisons, targets and busiest hours</summary>" +
-      moneyHistory();
-    historyPanel.querySelector(".tabs .active").focus({ preventScroll: true });
-    return;
-  }
   render();
 };
 fetch("/aviary/data")

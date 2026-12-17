@@ -47,3 +47,18 @@ class LearningTest(unittest.TestCase):
             self.assertEqual(creative.suggestion(payload)["idea"], idea)
         post.assert_called_once()
         self.assertNotIn("321", str(post.call_args.kwargs["json"]))
+
+    @patch.dict("os.environ", {"OPENROUTER_API_KEY": "example"})
+    @patch.object(creative, "_until", 0)
+    @patch.object(creative, "_cached", {})
+    @patch("aviary.creative.httpx.post")
+    def test_incomplete_reply(self, post):
+        def payload():
+            return [json.dumps({"forecast": [{"day": "Friday", "predicted_revenue": 321}]})]
+
+        idea = "Try a dedicated pickup counter. Compare waiting time."
+        post.return_value.json.side_effect = [
+            {"choices": [{"message": {"content": content}}]} for content in ("", idea)
+        ]
+        self.assertEqual(creative.suggestion(payload)["idea"], idea)
+        self.assertEqual(post.call_count, 2)

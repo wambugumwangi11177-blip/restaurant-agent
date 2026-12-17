@@ -1,5 +1,6 @@
 """One shared optional creative suggestion per worker per day, demo facts only."""
 import json
+import logging
 import os
 import re
 import time
@@ -32,20 +33,32 @@ def suggestion(payload):
         )
         _cached = {"status": "unavailable"}
         _until = time.monotonic() + 1800
-        response = httpx.post(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers={"Authorization": f"Bearer {key}"},
-            json={"model": "openrouter/free", "max_tokens": 180,
-                  "messages": [{"role": "user", "content": prompt}]},
-            timeout=10,
-        )
-        response.raise_for_status()
-        idea = response.json()["choices"][0]["message"]["content"]
-        if isinstance(idea, str) and 30 <= len(idea.strip()) <= 420 and not re.search(
-            r"[<>\d]|https?:|www\.", idea, re.I
-        ):
-            _cached = {"status": "ready", "idea": idea.strip()}
-            _until = time.monotonic() + 86400
+        for attempt in range(2):
+            try:
+                response = httpx.post(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {key}"},
+                    json={
+                        "model": "openrouter/free",
+                        "max_tokens": 768,
+                        "reasoning": {"enabled": False},
+                        "messages": [{"role": "user", "content": prompt}],
+                    },
+                    timeout=16,
+                )
+                response.raise_for_status()
+                idea = response.json()["choices"][0]["message"]["content"]
+            except (httpx.TimeoutException, ValueError, IndexError, TypeError, KeyError):
+                idea = None
+            if isinstance(idea, str) and 30 <= len(idea.strip()) <= 420 and not re.search(
+                r"[<>\d]|https?:|www\.", idea, re.I
+            ):
+                _cached = {"status": "ready", "idea": idea.strip()}
+                _until = time.monotonic() + 86400
+                break
+            logging.getLogger(__name__).warning(
+                "Aviary OpenRouter attempt %d had no usable text", attempt + 1
+            )
         return _cached
     except (httpx.HTTPError, ValueError, IndexError, TypeError, KeyError):
         return _cached

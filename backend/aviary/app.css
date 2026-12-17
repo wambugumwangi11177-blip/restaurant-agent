@@ -1881,3 +1881,110 @@ dialog {
     margin-top: 8px;
   }
 }
+.runway,
+.weekdayPicker {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: clamp(3px, 1vw, 12px);
+  margin: 18px 0;
+}
+.runway button,
+.weekdayPicker button {
+  border-radius: 12px;
+  padding: 10px 0;
+  color: #cfe6fc;
+  background: #86bffa0d;
+  border: 1px solid #aad9ff22;
+  font-size: clamp(12px, 2vw, 15px);
+}
+.runway svg {
+  display: block;
+  width: 56%;
+  height: 105px;
+  max-width: 55px;
+  margin: 10px auto;
+  fill: #87bff7;
+}
+.runway .chosen,
+.weekdayPicker .chosen {
+  color: var(--mint);
+  border-color: currentColor;
+  background: #65e8d21c;
+}
+.runway .chosen svg {
+  fill: var(--mint);
+}
+.dishPlan {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 74px;
+  gap: 12px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.dishPlan button {
+  text-align: left;
+  min-width: 0;
+}
+.dishPlan .prepStrip {
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  display: flex;
+  gap: 4px;
+}
+.dishPlan .prepStrip span {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  font-size: 12px;
+  padding: 3px 0;
+}
+.dishPlan label {
+  font-size: 12px;
+  margin: 0;
+}
+.dishPlan input {
+  width: 100%;
+  padding: 8px;
+}
+@media (min-width: 961px) {
+  .prepSummary {
+    position: sticky;
+    top: 92px;
+    max-height: calc(100vh - 110px);
+    overflow: auto;
+  }
+}
+@media (max-width: 960px) {
+  .prepSummary {
+    grid-row: 1;
+  }
+  .prepSummary #needs {
+    max-height: 33vh;
+    overflow: auto;
+  }
+}
+.planAnchor {
+  display: none;
+}
+.dishPlan button small {
+  display: block;
+}
+#stockIdea:not(:empty) {
+  padding-top: 16px;
+}
+@media (max-width: 960px) {
+  .planAnchor:not(:empty) {
+    display: flex;
+    position: sticky;
+    top: 5px;
+    z-index: 4;
+    justify-content: center;
+    margin-bottom: 8px;
+  }
+  .stockGrid > .stack {
+    display: contents;
+  }
+  .stockGrid > .stack > .card:first-child {
+    grid-row: 1;
+  }
+}

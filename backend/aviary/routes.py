@@ -67,3 +67,10 @@ def ideas():
     from .creative import suggestion
 
     return suggestion(payload)
+
+
+@router.get("/aviary/stock-ideas")
+def stock_ideas():
+    from .creative import stock_suggestion
+
+    return stock_suggestion(payload)

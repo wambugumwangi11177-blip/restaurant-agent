@@ -12,6 +12,7 @@ from ai.profit.intelligence import _build_contribution_margins
 from ai.revenue_forecaster import _forecast_next_7
 from models import StockMovementType
 from .prepare import FIELDS
+from .stock_plan import apply_plan, choose_method
 
 # Aggregate independently to avoid counting multi-line tickets and batches twice.
 SUMMARY = """
@@ -31,11 +32,17 @@ join e using(service_date) join s using(service_date) order by day
 
 def inventory(db, anchor):
     moves = defaultdict(list)
-    for day, k, n in db.execute(
-        """select service_date,ingredient_id,raw_to_prep_qty+spoiled_qty
-        from daily_store where service_date>=? and raw_to_prep_qty+spoiled_qty>0""",
-        ((anchor - timedelta(days=30)).date().isoformat(),),
+    history = defaultdict(list)
+    losses = defaultdict(list)
+    for day, k, n, qty, cost in db.execute(
+        """select service_date,ingredient_id,raw_to_prep_qty+0,spoiled_qty+0,spoilage_kes+0
+        from daily_store order by service_date"""
     ):
+        history[k].append(n)
+        if qty or cost:
+            losses[k].append(dict(day=day, qty=qty, cost=cost))
+        if n <= 0 or day < (anchor - timedelta(days=30)).date().isoformat():
+            continue
         moves[k].append(
             Obj(
                 movement_type=StockMovementType.OUT,
@@ -70,12 +77,11 @@ def inventory(db, anchor):
             anchor - timedelta(days=30),
             anchor - timedelta(days=7),
         )["prediction"]
-        x.update(
-            rate=p["daily_usage_recent_7d"],
-            cover=p["days_until_depletion"],
-            target=p["reorder_point"],
-        )
+        x.update(recent_rate=p["daily_usage_recent_7d"], losses=losses[item.id])
         results.append(x)
+    method = choose_method(results, history)
+    for x in results:
+        apply_plan(x, history[x["item_id"]], method)
     return results
 
 

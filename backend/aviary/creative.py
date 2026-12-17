@@ -33,6 +33,17 @@ def suggestion(payload):
         )
         _cached = {"status": "unavailable"}
         _until = time.monotonic() + 1800
+        idea = _generate(key, prompt)
+        if idea:
+            _cached = {"status": "ready", "idea": idea}
+            _until = time.monotonic() + 86400
+        return _cached
+    finally:
+        _lock.release()
+
+
+def _generate(key, prompt):
+    try:
         for attempt in range(2):
             try:
                 response = httpx.post(
@@ -53,14 +64,45 @@ def suggestion(payload):
             if isinstance(idea, str) and 30 <= len(idea.strip()) <= 420 and not re.search(
                 r"[<>\d]|https?:|www\.", idea, re.I
             ):
-                _cached = {"status": "ready", "idea": idea.strip()}
-                _until = time.monotonic() + 86400
-                break
+                return idea.strip()
             logging.getLogger(__name__).warning(
                 "Aviary OpenRouter attempt %d had no usable text", attempt + 1
             )
-        return _cached
-    except (httpx.HTTPError, ValueError, IndexError, TypeError, KeyError):
-        return _cached
+    except httpx.HTTPError:
+        return None
+    return None
+
+
+_stock_lock = Lock()
+_stock_cache = {"status": "unavailable"}
+_stock_until = 0.0
+
+
+def stock_suggestion(payload):
+    global _stock_until, _stock_cache
+    key = os.getenv("OPENROUTER_API_KEY")
+    if not key:
+        return {"status": "unconfigured"}
+    if time.monotonic() < _stock_until or not _stock_lock.acquire(blocking=False):
+        return _stock_cache
+    try:
+        if time.monotonic() < _stock_until:
+            return _stock_cache
+        stock = json.loads(payload()[0])["stock"]
+        gaps = [x for x in stock if x["cover"] is not None and x["cover"] < x["cycle"]]
+        if not gaps:
+            return {"status": "unavailable"}
+        item = max(gaps, key=lambda x: x["plan"]["active"])
+        idea = _generate(key, (
+            f"A fictional kitchen may run short of {item['ingredient']} before its "
+            f"usual delivery cycle ends. Used on {item['plan']['active']} of 30 days. "
+            "Suggest a reversible check for this ingredient before prep and say what "
+            "to measure. Two short plain sentences. No new facts, numbers, links, "
+            "markdown, substitutions, food safety advice or order quantities."
+        ))
+        _stock_cache = ({"status": "ready", "idea": idea, "item": item["item_id"]}
+                        if idea else {"status": "unavailable"})
+        _stock_until = time.monotonic() + (86400 if idea else 1800)
+        return _stock_cache
     finally:
-        _lock.release()
+        _stock_lock.release()

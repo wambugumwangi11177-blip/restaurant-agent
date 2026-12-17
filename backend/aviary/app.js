@@ -3170,7 +3170,7 @@ function showCloud() {
     stockRequest.then((r) => {
       if ($("#stockIdea") && r.status === "ready" && S[r.item])
         $("#stockIdea").innerHTML =
-          tag("AI suggestion · " + S[r.item].ingredient) +
+          tag(r.source === "model" ? "AI-selected check" : "Stock check") +
           p(escapeText(r.idea)) +
           btn("item", r.item, "Check the figures →", "link");
     });

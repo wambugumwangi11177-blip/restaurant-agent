@@ -40,3 +40,15 @@ class StockTest(TestCase):
             result = creative.stock_suggestion(lambda: [json.dumps({"stock": [item]})])
             self.assertEqual(result["item"], "a")
         generate.assert_called_once()
+
+    @patch("aviary.creative._generate")
+    def test_off_topic_stock_response(self, generate):
+        item = dict(item_id="chick", ingredient="Boneless chicken thigh",
+                    cover=1, cycle=2, plan={"active": 12})
+        generate.return_value = "Check thyme stems before slicing. Measure total weight."
+        result = creative._stock_action("example", item)
+        self.assertEqual(result["source"], "rules")
+        self.assertNotIn("thyme", result["idea"])
+        self.assertIn(item["ingredient"], result["idea"])
+        generate.return_value = "Check planned portions against the remaining stock."
+        self.assertEqual(creative._stock_action("example", item)["source"], "model")

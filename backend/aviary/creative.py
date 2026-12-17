@@ -78,6 +78,28 @@ _stock_cache = {"status": "unavailable"}
 _stock_until = 0.0
 
 
+def _stock_action(key, item):
+    # Only a validated action can reach the UI. The record supplies the ingredient.
+    actions = (
+        "Confirm the next delivery time with the supplier.",
+        "Check planned portions against the remaining stock.",
+        "Recount the remaining stock before kitchen handover.",
+    )
+    name = item["ingredient"]
+    choice = _generate(key, (
+        f"Kitchen inventory: {name}. Full days covered: {item['cover']}. "
+        f"Supplier cycle: {item['cycle']} days. Used on {item['plan']['active']} "
+        "of the last 30 days. Choose the most useful next check. Return exactly "
+        "one sentence copied verbatim from the following options, nothing else:\n"
+        + "\n".join(actions)
+    ))
+    selected = choice in actions
+    if not selected:
+        choice = actions[0]
+    return dict(status="ready", source="model" if selected else "rules",
+                item=item["item_id"], idea=f"{name} may run short. {choice}")
+
+
 def stock_suggestion(payload):
     global _stock_until, _stock_cache
     key = os.getenv("OPENROUTER_API_KEY")
@@ -93,16 +115,8 @@ def stock_suggestion(payload):
         if not gaps:
             return {"status": "unavailable"}
         item = max(gaps, key=lambda x: x["plan"]["active"])
-        idea = _generate(key, (
-            f"A fictional kitchen may run short of {item['ingredient']} before its "
-            f"usual delivery cycle ends. Used on {item['plan']['active']} of 30 days. "
-            "Suggest a reversible check for this ingredient before prep and say what "
-            "to measure. Two short plain sentences. No new facts, numbers, links, "
-            "markdown, substitutions, food safety advice or order quantities."
-        ))
-        _stock_cache = ({"status": "ready", "idea": idea, "item": item["item_id"]}
-                        if idea else {"status": "unavailable"})
-        _stock_until = time.monotonic() + (86400 if idea else 1800)
+        _stock_cache = _stock_action(key, item)
+        _stock_until = time.monotonic() + (86400 if _stock_cache["source"] == "model" else 1800)
         return _stock_cache
     finally:
         _stock_lock.release()

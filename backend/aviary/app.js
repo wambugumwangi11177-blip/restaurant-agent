@@ -641,10 +641,7 @@ function askPage() {
   ];
   let x = qs[question];
   return (
-    lead(
-      "Ask Aviary",
-      "Answers calculated from 60 days of records · AI offline",
-    ) +
+    lead("Ask Aviary", "Answers calculated from 60 days of records") +
     (topic
       ? hero(tag("Ask OS · From your records"), explanation(topic)) + "<br>"
       : "") +
@@ -653,6 +650,8 @@ function askPage() {
       action("ask", "Find answer"),
       '<div id="reply" aria-live="polite"></div>',
     ) +
+    "<br>" +
+    ideaPanel() +
     "<br>" +
     grid(
       box(
@@ -1348,7 +1347,9 @@ function moneyForecast() {
       title(kes(x.predicted_revenue)) +
       forecastWhy(x) +
       p(
-        "Estimated range · " +
+        (x.signals
+          ? "Estimate ± average daily miss · "
+          : "Estimated range · ") +
           fmt(x.confidence_low) +
           " – " +
           fmt(x.confidence_high),
@@ -1888,17 +1889,29 @@ function forecastWhy(x) {
         (Math.abs(volume) > Math.abs(price)
           ? (volume < 0 ? "Fewer" : "More") + " tickets"
           : (price < 0 ? "Lower" : "Higher") + " spending per ticket") +
-        " explains most of the difference.",
+        (Math.abs(volume) > Math.abs(price) ? " explain most of the difference." : " explains most of the difference."),
     ) +
-    p(
-      "Sales " +
-        (growth >= 0 ? "rose " : "fell ") +
-        pct(Math.abs(growth)) +
-        " last week. The forecast applies 30% of that change, moving the weekday average " +
-        (growth >= 0 ? "up " : "down ") +
-        pct(Math.abs(growth * 0.3)) +
-        ".",
-    )
+    (x.signals
+      ? p(
+          "Last " +
+            x.day +
+            " brought in " +
+            kes(x.signals[2]) +
+            ". The recent daily average of " +
+            kes(x.signals[1]) +
+            " and those sales put the estimate " +
+            (x.predicted_revenue < avg ? "below" : "above") +
+            " the weekday average.",
+        )
+      : p(
+          "Sales " +
+            (growth >= 0 ? "rose " : "fell ") +
+            pct(Math.abs(growth)) +
+            " last week. The forecast applies 30% of that change, moving the weekday average " +
+            (growth >= 0 ? "up " : "down ") +
+            pct(Math.abs(growth * 0.3)) +
+            ".",
+        ))
   );
 }
 function forecastAudit() {
@@ -1923,7 +1936,7 @@ function forecastAudit() {
 function forecast() {
   const x = D.forecast[forecastIndex],
     e = forecastEvidence(x),
-    audit = forecastAudit(),
+    audit = D.learning || forecastAudit(),
     peak = Math.max(...e.a.map((t) => t.sales)),
     best = [...D.forecast].sort(
       (a, b) => b.predicted_revenue - a.predicted_revenue,
@@ -1955,11 +1968,13 @@ function forecast() {
               "At this weekday’s ticket count",
             ),
             row(x.day + " average", kes(e.avg)),
-            row(
-              "Recent trend",
-              signedValue(x.predicted_revenue - e.avg, 2),
-              "Includes whole-shilling rounding",
-            ),
+            x.signals
+              ? forecastMix(x)
+              : row(
+                  "Recent trend",
+                  signedValue(x.predicted_revenue - e.avg, 2),
+                  "Includes whole-shilling rounding",
+                ),
             row("<b>Expected sales</b>", kes(x.predicted_revenue)),
             p(
               "This explains the arithmetic. Bookings, weather and local events aren’t recorded.",
@@ -1978,6 +1993,7 @@ function forecast() {
               kes(audit.baseline),
               "Average daily miss",
             ),
+            learningHistory(),
             p(
               "Four historical seven-day forecasts used only earlier sales. " +
                 (audit.error < audit.baseline
@@ -2565,6 +2581,159 @@ function explanation(k) {
     );
   return "";
 }
+function forecastMix(x) {
+  const names = [
+    "Weekday with recent trend",
+    "Last 14 days",
+    "Same day last week",
+  ];
+  return x.signals
+    .map((v, i) =>
+      row(
+        names[i],
+        kes(v),
+        fmt(100 * D.learning.weights[i], 1) + "% of the estimate",
+      ),
+    )
+    .join("");
+}
+function learningHistory() {
+  if (!D.learning) return "";
+  const l = D.learning;
+  return (
+    row("Previous method", kes(l.prior), "Average daily miss") +
+    "<details><summary>Compare the four weeks</summary>" +
+    p(
+      "Average daily miss in KES. Lower is better. Each week was predicted before its sales entered the calculation.",
+    ) +
+    l.weeks
+      .map((w) =>
+        row(
+          "Week of " + dt(w.start),
+          fmt(w.errors[0]),
+          "Adaptive estimate",
+          "Previous " + fmt(w.errors[1]),
+        ),
+      )
+      .join("") +
+    p(
+      "The model adjusts after each recorded day, giving recent errors more weight. It keeps the previous method if the adaptive forecast loses this comparison. The demo ends on " +
+        dt(D.days.at(-1).day) +
+        ".",
+    ) +
+    "</details>"
+  );
+}
+
+function experiments() {
+  const top = [...D.menu].sort((a, b) => b.sold - a.sold)[0];
+  const popular = escapeText(top.offering);
+  const high = [...D.forecast].sort(
+    (a, b) => b.predicted_revenue - a.predicted_revenue,
+  )[0];
+  const loss = sum(D.days, "waste") + sum(D.days, "spoil");
+  return [
+    [
+      "Prep",
+      "Split the first batch",
+      high.day +
+        " has the highest sales estimate at " +
+        kes(high.predicted_revenue) +
+        ".",
+      "Hold part of prep until the first orders come in. Compare leftover portions and wait times with the previous " +
+        high.day +
+        ".",
+    ],
+    [
+      "Menu",
+      "Try a pairing",
+      popular + " led the menu with " + fmt(top.sold) + " paid portions.",
+      "Offer a matching drink at its normal price. Compare the share of these orders that include drinks across similar shifts.",
+    ],
+    [
+      "Waste",
+      "Find the last batch that sold",
+      kes(loss) + " went to waste and spoilage over 60 days.",
+      "Mark the time of the last sale before each discard. Look for a repeated gap before trimming late prep.",
+    ],
+    [
+      "Prep",
+      "Rehearse the rush",
+      high.day + " leads the forecast, but sales alone cannot predict queues.",
+      "Stage serving equipment before service. Compare ticket times with another " +
+        high.day +
+        " at a similar order count.",
+    ],
+    [
+      "Menu",
+      "Test menu placement",
+      popular + " sold " + fmt(top.sold) + " portions in 60 days.",
+      "Feature it on the specials board for one shift. Check total contribution per ticket in case it replaces a more profitable dish.",
+    ],
+    [
+      "Waste",
+      "Check what comes back",
+      kes(loss) + " in recorded losses makes a waste review worth testing.",
+      "Separate plate returns from unused prep for a shift. Compare the cost of each before changing portions.",
+    ],
+  ];
+}
+// Explore each category, then favor useful ones while continuing to sample alternatives.
+function ideaContent() {
+  const stats = sim.ideaStats || {},
+    count = sim.ideaCount || 0;
+  const score = ([key]) => {
+    const [yes, n] = stats[key] || [0, 0];
+    return n ? yes / n + Math.sqrt((2 * Math.log(count + 1)) / n) : Infinity;
+  };
+  const options = experiments().filter((x) => x[1] !== sim.previousIdea);
+  const best = Math.max(...options.map(score));
+  const choices = options.filter((x) => score(x) === best);
+  const [key, name, evidence, plan] =
+    choices[Math.floor(Math.random() * choices.length)];
+  return (
+    '<section data-category="' +
+    key +
+    '" data-trial="' +
+    name +
+    '">' +
+    tag("Idea to test · " + key) +
+    title(name) +
+    p(evidence) +
+    p(plan) +
+    wrap("flex")(
+      btn("rate", "yes", "Useful", "primary"),
+      btn("rate", "no", "Skip"),
+    ) +
+    p("Feedback tailors ideas on this device · " + count + " rated") +
+    "</section>"
+  );
+}
+function ideaPanel() {
+  return box(
+    '<div id="trial" aria-live="polite">' +
+      ideaContent() +
+      '</div><div id="creative"></div>',
+  );
+}
+let cloudRequest;
+function showCloud() {
+  if (!$("#creative") && !$("#cloudState")) return;
+  cloudRequest ??= fetch("/aviary/ideas")
+    .then((r) => r.json())
+    .catch(() => ({ status: "unavailable" }));
+  cloudRequest.then((result) => {
+    if ($("#cloudState"))
+      $("#cloudState").textContent =
+        { ready: "Connected", unconfigured: "No key configured" }[
+          result.status
+        ] || "Unavailable";
+    if ($("#creative") && result.status === "ready")
+      $("#creative").innerHTML =
+        tag("OpenRouter · Experiment to consider") + p(escapeText(result.idea));
+  });
+}
+
 function suggestions() {
   const a = moneyDates(),
     loss = sum(a, "waste") + sum(a, "spoil"),
@@ -2577,6 +2746,7 @@ function suggestions() {
     grid(
       moneyTips(),
       pad(
+        ideaPanel(),
         box(
           tag("Operating result"),
           title(net < 0 ? "Check the shortfall" : "Check what remains"),
@@ -3317,7 +3487,7 @@ function preferences() {
       return heading(
         "Demo sources",
         row("Till", "Imported CSV") +
-          row("OpenRouter", "Offline") +
+          row("OpenRouter", '<span id="cloudState">Checking…</span>') +
           row("Supplier orders", "Simulation only") +
           row("Reports", "Local downloads") +
           link("Till", "Inspect import evidence"),
@@ -3446,6 +3616,11 @@ function moreHub() {
 }
 
 function askRecords(q) {
+  if (/\b(ideas?|experiments?|suggestions?)\b/i.test(q))
+    return (
+      p("Try the experiment below, or rate it to explore another.") +
+      link("Suggestions", "Review suggestions")
+    );
   let s = q.trim().toLowerCase(),
     a = /sep/.test(s)
       ? D.days.slice(0, 30)
@@ -3608,6 +3783,19 @@ function exportCSV() {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 function handle(d) {
+  if (d.rate) {
+    const t = $("#trial"),
+      { category, trial } = t.firstElementChild.dataset;
+    sim.ideaStats ??= {};
+    const stat = (sim.ideaStats[category] ??= [0, 0]);
+    if (d.rate === "yes") stat[0]++;
+    stat[1]++;
+    sim.ideaCount = (sim.ideaCount || 0) + 1;
+    sim.previousIdea = trial;
+    persist();
+    t.innerHTML = ideaContent();
+    return true;
+  }
   if (d.task) {
     openPane(proof(tasks().find((x) => x[0] === d.task)));
     return true;
@@ -3850,6 +4038,7 @@ function render() {
     (pages.slice(0, 5).includes(view)
       ? ""
       : btn("go", parent, "‹ " + parent, "back")) + content;
+  showCloud();
   if ($("#query")) matches();
   if (view === "Dish") priceCheck();
 }
@@ -3997,7 +4186,9 @@ document.onclick = (e) => {
             kes(x.confidence_low) +
             " – " +
             kes(x.confidence_high) +
-            ". This reflects variation in earlier sales, not a guarantee.",
+            (x.signals
+              ? ". Based on the average daily miss in the last four weeks."
+              : ". This reflects variation in earlier sales, not a guarantee."),
         ),
     );
     return;

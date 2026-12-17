@@ -17,9 +17,13 @@ headers = {
 @lru_cache(maxsize=1)
 def payload():
     from .engine import build
+    from .learning import enrich
+
+    data = build()
+    enrich(data)
 
     raw = json.dumps(
-        build(), ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        data, ensure_ascii=False, separators=(",", ":"), allow_nan=False
     ).encode()
     return raw, gzip.compress(raw, compresslevel=5)
 
@@ -56,3 +60,10 @@ def sample(request: Request):
         raw = compressed
         h["Content-Encoding"] = "gzip"
     return Response(raw, media_type="application/json", headers=h)
+
+
+@router.get("/aviary/ideas")
+def ideas():
+    from .creative import suggestion
+
+    return suggestion(payload)

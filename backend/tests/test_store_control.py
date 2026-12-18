@@ -292,8 +292,13 @@ def test_spoilage_drops_stock_and_a_large_loss_waits_for_the_owner(client, db_se
     assert db_session.query(models.InventoryItem).filter_by(item_name="Rice").one().quantity == 4
     jack_queue = client.get("/api/v1/store/approvals", headers=_auth(_token(jack)))
     assert jack_queue.status_code == 200
-    jack_pending = [p for p in jack_queue.json()["pending"] if p.get("status") == "needs_approval"]
-    assert len(jack_pending) == 1
+    # At close the feed also contains scheduled duties. Keep all other
+    # approvals in scope and verify that only the large loss needs approval.
+    duties = {"day_close_stock", "day_close_cash", "register_open", "register_close"}
+    jack_pending = [p for p in jack_queue.json()["pending"] if p["kind"] not in duties]
+    assert [(p["kind"], p["id"], p["status"]) for p in jack_pending] == [
+        ("waste", large.json()["id"], "needs_approval")
+    ]
     assert jack_pending[0].get("approval_card_title") == "Waiting on Owner"
     assert client.post(
         "/api/v1/store/approvals",
@@ -301,8 +306,10 @@ def test_spoilage_drops_stock_and_a_large_loss_waits_for_the_owner(client, db_se
         json={"kind": "spoilage", "id": large.json()["id"]},
     ).status_code == 403
     pending = client.get("/api/v1/store/approvals", headers=_auth(_token(owner))).json()["pending"]
-    assert len(pending) == 1
-    assert pending[0]["kind"] == "waste"
+    pending = [p for p in pending if p["kind"] not in duties]
+    assert [(p["kind"], p["id"], p["status"]) for p in pending] == [
+        ("waste", large.json()["id"], "needs_approval")
+    ]
     assert pending[0]["quantity"] == 5
     approved = client.post(
         "/api/v1/store/approvals",

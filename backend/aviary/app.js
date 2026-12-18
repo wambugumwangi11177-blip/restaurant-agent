@@ -5193,7 +5193,7 @@ function simpleAsk() {
     ),
     box(title("Creative"), '<div id="trial">' + ideaContent() + '</div><div id="creative"></div>'),
     box(title("Suggestions & alerts"),
-      pending().slice(0,3).map(([id,label,why])=>row(label,"›",why,"","",attr("task",id))).join("") || p("No outstanding checks."),
+      pending().filter(([id])=>id!=="cash").slice(0,2).map(([id,label,why])=>row(label,"›",why,"","",attr("task",id))).join("") || p("No outstanding checks."),
       recentIssues().length ? summaryLink("Stock","Latest handover",escapeText(recentIssues()[0])) : "",
       summaryLink("Cash","Cash drawer",drawerStatus()),
       chips(link("Alerts","All alerts"),link("Overview","Shift overview")))

@@ -88,7 +88,7 @@ def _stock_action(key, item):
     name = item["ingredient"]
     choice = _generate(key, (
         f"Kitchen inventory: {name}. Full days covered: {item['cover']}. "
-        f"Supplier cycle: {item['cycle']} days. Used on {item['plan']['active']} "
+        f"Estimated arrival in {item.get('lead', item['cycle'])} days. Used on {item['plan']['active']} "
         "of the last 30 days. Choose the most useful next check. Return exactly "
         "one sentence copied verbatim from the following options, nothing else:\n"
         + "\n".join(actions)
@@ -111,7 +111,7 @@ def stock_suggestion(payload):
         if time.monotonic() < _stock_until:
             return _stock_cache
         stock = json.loads(payload()[0])["stock"]
-        gaps = [x for x in stock if x["cover"] is not None and x["cover"] < x["cycle"]]
+        gaps = [x for x in stock if x["cover"] is not None and x["cover"] < x.get("lead", x["cycle"])]
         if not gaps:
             return {"status": "unavailable"}
         item = max(gaps, key=lambda x: x["plan"]["active"])

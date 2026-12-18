@@ -36,3 +36,24 @@ if __name__ == "__main__":
             dest.writestr(
                 ZipInfo(name + ".csv"), buf.getvalue(), compress_type=ZIP_LZMA
             )
+
+
+def supplier_evidence(source):
+    """Rebuild lead times from the original synthetic export, once per PO."""
+    from datetime import date
+    from statistics import median
+
+    with ZipFile(source) as archive:
+        def records(name):
+            with archive.open(name + ".csv") as file:
+                yield from csv.DictReader(io.TextIOWrapper(file, encoding="utf-8-sig"))
+
+        suppliers = {r["item_id"]: r["supplier_id"] for r in records("ingredients")}
+        orders = {}
+        for row in records("receiving"):
+            key = suppliers[row["ingredient_id"]]
+            days = (date.fromisoformat(row["received_date"]) -
+                    date.fromisoformat(row["po_date"])).days
+            if days >= 0:
+                orders.setdefault(key, {}).setdefault(row["po_id"], days)
+        return {k: (len(v), median(v.values())) for k, v in sorted(orders.items())}

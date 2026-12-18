@@ -12,7 +12,7 @@ from ai.profit.intelligence import _build_contribution_margins
 from ai.revenue_forecaster import _forecast_next_7
 from models import StockMovementType
 from .prepare import FIELDS
-from .stock_plan import apply_plan, choose_method
+from .stock_plan import plan_ingredient
 
 # Aggregate independently to avoid counting multi-line tickets and batches twice.
 SUMMARY = """
@@ -79,9 +79,8 @@ def inventory(db, anchor):
         )["prediction"]
         x.update(recent_rate=p["daily_usage_recent_7d"], losses=losses[item.id])
         results.append(x)
-    method = choose_method(results, history)
     for x in results:
-        apply_plan(x, history[x["item_id"]], method)
+        plan_ingredient(x, history[x["item_id"]])
     return results
 
 
@@ -171,11 +170,29 @@ def fixture():
     return io.BytesIO(raw)
 
 
+# Only the fixed demo tables can be loaded. Bind every CSV value.
+INSERT_SQL = {
+    "day_totals": "INSERT INTO day_totals VALUES (?,?,?,?,?)",
+    "till_lines": "INSERT INTO till_lines VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+    "expenses": "INSERT INTO expenses VALUES (?,?,?)",
+    "menu": "INSERT INTO menu VALUES (?,?,?,?,?,?,?)",
+    "recipes": "INSERT INTO recipes VALUES (?,?,?,?,?)",
+    "ingredients": "INSERT INTO ingredients VALUES (?,?,?,?,?,?,?)",
+    "suppliers": "INSERT INTO suppliers VALUES (?,?,?)",
+    "daily_store": "INSERT INTO daily_store VALUES (?,?,?,?,?,?,?)",
+    "production_batches": "INSERT INTO production_batches VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    "ingredient_handovers": "INSERT INTO ingredient_handovers VALUES (?,?,?,?,?,?,?)",
+    "supplier_invoices": "INSERT INTO supplier_invoices VALUES (?,?,?,?,?,?,?)",
+    "receiving": "INSERT INTO receiving VALUES (?,?,?,?,?,?)",
+}
+
+
 def build():
     with closing(sqlite3.connect(":memory:")) as db, zipfile.ZipFile(
         fixture()
     ) as source:
         db.row_factory = sqlite3.Row
+        d = {}
         for name, fields in FIELDS.items():
             rows = csv.reader(
                 io.TextIOWrapper(source.open(name + ".csv"), encoding="utf8")
@@ -183,16 +200,13 @@ def build():
             if next(rows) != fields.split():
                 raise ValueError(name)
             db.execute(f"create table {name} ({','.join(fields.split())})")
-            db.executemany(
-                f"insert into {name} values ({','.join('?' for _ in fields.split())})",
-                rows,
-            )
+            if name in ("day_totals", "daily_store", "suppliers"):
+                db.executemany(INSERT_SQL[name], rows)
+            else:
+                columns = fields.split()
+                d[name] = [dict(zip(columns, row, strict=True)) for row in rows]
+                db.executemany(INSERT_SQL[name], (tuple(row.values()) for row in d[name]))
         db.execute("pragma query_only=on")
-        d = {
-            k: [dict(r) for r in db.execute("select * from " + k)]
-            for k in FIELDS
-            if k not in ("day_totals", "daily_store", "suppliers")
-        }
         days = d["days"] = [dict(r) for r in db.execute(SUMMARY)]
         weekly = defaultdict(list)
         if len(days) != 60:

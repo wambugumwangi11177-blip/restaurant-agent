@@ -2156,3 +2156,26 @@ dialog {
     height: 78px;
   }
 }
+
+/* Compact dashboards and single-task practice views */
+#demoRole {width:auto;max-width:145px;margin:0;padding:9px 10px;border:1px solid var(--line);border-radius:12px;font-size:14px;background:#16313e;color:#fff}
+.quickAsk {display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.quickAsk input {margin:0;min-width:0;flex:1}
+.simpleNet {font-size:clamp(27px,4vw,40px);letter-spacing:-1px;font-weight:600}
+.demoStaff aside {display:none}
+.demoStaff main {max-width:650px;margin:auto;padding:22px 16px}
+.demoStaff header {justify-content:space-between}
+.demoStaff header .brand {display:flex;font-size:26px}
+#demoCash,#demoIssue {display:grid;gap:15px;position:static;margin:20px 0;text-align:left}
+#demoIssue select {max-width:100%;width:100%}
+#demoIssue label,#demoCash label {min-width:0}
+#demoIssue button,#demoCash button {width:100%;height:auto;border-radius:12px;padding:12px}
+#trial h2 {margin-top:10px}
+@media(max-width:600px){
+  header .controls [data-find],header .controls [data-go="Alerts"] {display:none}
+  header .controls {gap:5px}
+  header .brand {font-size:22px;gap:3px}
+  #demoRole {max-width:122px;font-size:13px}
+  nav button,nav button:nth-child(3) {font-size:11px}
+}
+#demoCash,#demoIssue {float:none;grid-template-columns:minmax(0,1fr)}

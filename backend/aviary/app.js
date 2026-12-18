@@ -330,6 +330,8 @@ function usableThrough(x, days) {
   }
   return Math.max(0, counted(x) - discarded);
 }
+const prepAvailable = (x, day) => Math.max(0, counted(x) -
+  sum(lots(x).filter(e => dayOffset(e) <= day),"qty"));
 function purchaseGap(x, buffer = prefs.buffer) {
   const days = horizon(x, buffer);
   const goal = prefs.par[x.item_id] ?? Math.round(projected(x, days)*100)/100;
@@ -407,8 +409,8 @@ function changeBalance(d) {
   delete sim.decisions.order;
   refreshBalances();
   record("Stock update · " + x.ingredient);
+  if (modal.open) modal.close();
   render();
-  openPane(stockDetail(k));
 }
 
 const suggest = (x) =>
@@ -477,75 +479,658 @@ function supplyNote(x, delayDays = 0) {
       : "")
   );
 }
-function storeGuide() {
-  const risk = D.stock
-      .filter((x) => x.cover != null && x.cover < leadDays(x))
-      .sort(byRisk),
-    inactive = D.stock.filter((x) => !x.rate && x.qty > 0);
-  return box(
-    tag("Before the next shift"),
-    title(risk.length + " may fall short"),
-    p(
-      "Expected kitchen use exceeds the count before an order placed now would usually arrive. This assumes no new receipts. Confirm the next drop with each supplier.",
+// Service replay uses one shared balance. A blocked serving consumes nothing.
+function replayShift(lines, recipes, stock, extras = {}) {
+  const available = Object.fromEntries(
+    Object.entries(stock).map(([id, x]) => [id, x.qty + (extras[id] || 0)]),
+  );
+  const requests = {},
+    unchecked = new Set(),
+    rows = [];
+  let total = 0,
+    risk = 0,
+    served = 0,
+    portions = 0;
+  for (const line of [...lines].sort((a, b) =>
+    a.time_eat.localeCompare(b.time_eat),
+  )) {
+    const paid = +line.paid_units,
+      count = paid + +line.free_units;
+    const price = paid ? Number(line.gross_till_kes) / paid : 0;
+    const req = {},
+      missing = new Set(),
+      parts = recipes[line.sku] || [];
+    for (const r of parts) {
+      const k = r.ingredient_id;
+      if (
+        !stock[k] ||
+        stock[k].recipe_unit !== r.unit ||
+        !(+r.standard_raw_qty > 0)
+      ) {
+        unchecked.add(k);
+        continue;
+      }
+      req[k] = (req[k] || 0) + Number(r.standard_raw_qty);
+    }
+    const tracked = Object.keys(req);
+    if (!tracked.length) unchecked.add("recipe");
+    const result = { ...line, missing, count, made: 0, risk: 0 };
+    for (let i = 0; i < count; i++) {
+      portions++;
+      const gaps = tracked.filter((k) => available[k] + 1e-8 < req[k]);
+      for (const k of tracked) requests[k] = (requests[k] || 0) + req[k];
+      if (!tracked.length) continue;
+      if (gaps.length) {
+        gaps.forEach((k) => missing.add(k));
+        if (i < paid) result.risk += price;
+      } else {
+        tracked.forEach((k) => (available[k] -= req[k]));
+        result.made++;
+        served++;
+      }
+    }
+    total += Number(line.gross_till_kes);
+    risk += result.risk;
+    rows.push(result);
+  }
+  const gaps = Object.entries(requests)
+    .filter(([id, n]) => n > stock[id].qty + 1e-8)
+    .map(([id, n]) => {
+      const x = stock[id],
+        gap = n - x.qty,
+        step = +x.order_increment,
+        pack = step * x.base_per_buy_unit;
+      const packs = Math.ceil(gap / pack - 1e-9);
+      return {
+        id,
+        gap,
+        required: n,
+        add: packs * pack,
+        buy: packs * step,
+        packs,
+      };
+    });
+  return { rows, unchecked, served, portions, total, risk, gaps };
+}
+// End of service replay
+let replayIndex = 0,
+  stagedPacks = new Set(),
+  focusItem = "chick",
+  stockQuery = "";
+function replayFor(i, extras) {
+  const date = D.days.at(i - 7).day;
+  return replayShift(
+    D.till_lines.filter((l) => l.service_date === date),
+    recipeMap,
+    Object.fromEntries(D.stock.map(x => [x.item_id, {
+      ...x, qty: prepAvailable(x,i+1)
+    }])),
+    extras,
+  );
+}
+let recipeMap;
+function latestPrice(id) {
+  return D.receiving
+    .filter(
+      (v) =>
+        v.ingredient_id === id &&
+        +v.accepted_qty > 0 &&
+        v.supplier_price_kes !== "",
+    )
+    .sort((a, b) => b.received_date.localeCompare(a.received_date))[0];
+}
+function restockPrice(g) {
+  const r = latestPrice(g.id);
+  return r ? g.buy * r.supplier_price_kes : null;
+}
+function replayBar(r) {
+  const fraction = r.total ? (100 * r.risk) / r.total : 0;
+  return (
+    '<svg class="serviceBar" viewBox="0 0 100 5" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="5" fill="var(--mint)"/><rect x="' +
+    (100 - fraction) +
+    '" width="' +
+    fraction +
+    '" height="5" fill="var(--coral)"/></svg>' +
+    wrap("flex")(
+      '<span class="up">' + kes(r.total - r.risk) + " covered*</span>",
+      '<span class="down">' + kes(r.risk) + " at risk</span>",
+    )
+  );
+}
+function replayCaveat(r) {
+  return p(
+    "*30 Oct stock against past orders. " +
+      (r.unchecked.size
+        ? "Verify " +
+          Array.from(
+            r.unchecked,
+            (k) => I[k]?.ingredient.toLowerCase() || "missing recipe",
+          ).join(" and ") +
+          " separately. "
+        : "") +
+      "Sales at risk are hypothetical.",
+  );
+}
+function replayList(r) {
+  return r.rows
+    .map((t) =>
+      row(
+        M[t.sku].offering,
+        t.made + " / " + t.count,
+        t.time_eat +
+          " · " +
+          (t.missing.size
+            ? Array.from(t.missing, (k) => S[k].ingredient).join(", ")
+            : t.made === t.count
+              ? "Tracked ingredients covered"
+              : "Check recipe"),
+        t.risk ? kes(t.risk) + " at risk" : "View recipe ›",
+        t.missing.size ? "down" : "up",
+        attr("sku", t.sku),
+      ),
+    )
+    .join("");
+}
+function replayPage() {
+  const base = replayFor(replayIndex),
+    selected = base.gaps.filter((g) => stagedPacks.has(g.id)),
+    r = replayFor(
+      replayIndex,
+      Object.fromEntries(selected.map((g) => [g.id, g.add])),
     ),
-    link("Outlook", "Check a late delivery"),
-    row(
-      "Stock sitting unused",
-      kes(sum(inactive, "worth")),
-      inactive.length + " items · No issues in 30 days",
-      "Inspect ›",
-      "",
-      attr("risk", "Idle"),
-    ),
-    '<div id="stockIdea"></div>',
+    cost = selected.some((g) => restockPrice(g) == null)
+      ? null
+      : selected.reduce((s, g) => s + restockPrice(g), 0);
+  return (
+    lead("Can we serve it?", "Replay one shift at a time · No purchases sent") +
+    wrap("weekdayPicker")(
+      ...D.forecast.map((d, i) =>
+        btn(
+          "replay",
+          i,
+          d.day.slice(0, 3) +
+            "<br><small>" +
+            D.days.at(i - 7).day.slice(-2) +
+            " Oct</small>",
+          i === replayIndex ? "chosen" : "",
+        ),
+      ),
+    ) +
+    pad(
+      hero(
+        tag("If " + dt(D.days.at(replayIndex - 7).day) + " repeated"),
+        wrap("flex")(
+          title(r.served + " of " + r.portions + " portions covered*"),
+          "<strong>" + kes(r.total) + " in orders</strong>",
+        ),
+        replayBar(r),
+        replayCaveat(r),
+      ),
+      grid(
+        box(
+          title("Test a top-up"),
+          p(
+            "Choose what arrives before service. Quantities round up to supplier pack sizes.",
+          ),
+          base.gaps
+            .map((g) => {
+              const x = S[g.id],
+                price = restockPrice(g);
+              return wrap("packTest")(
+                btn(
+                  "togglepack",
+                  g.id,
+                  "<strong>" +
+                    (stagedPacks.has(g.id) ? "✓ " : "＋ ") +
+                    x.ingredient +
+                    "</strong><span>" +
+                    (price === null ? "No price" : kes(price)) +
+                    "</span><small>" +
+                    fmt(g.gap) +
+                    " " +
+                    x.recipe_unit +
+                    " short · Add " +
+                    fmt(g.buy, 4) +
+                    " " +
+                    x.buy_unit +
+                    "</small>",
+                  stagedPacks.has(g.id) ? "picked" : "",
+                ),
+                btn("item", g.id, "Why?", "link"),
+              );
+            })
+            .join("") || p("No tracked ingredient needs topping up."),
+          base.gaps.length
+            ? chips(
+                btn("packset", "all", "Test all", "primary"),
+                btn("packset", "reset", "Reset"),
+              )
+            : "",
+          '<div aria-live="polite">' +
+            row(
+              "Estimated purchase",
+              cost === null ? "Check prices" : kes(cost),
+              "Last accepted prices",
+            ) +
+            row(
+              "Sales at risk",
+              kes(base.risk) + " → " + kes(r.risk),
+              "Same orders, same sequence",
+            ) +
+            "</div>",
+          link("Orders", "Compare with par orders"),
+        ),
+        box(
+          title("Orders in service order"),
+          p(
+            "Each serving uses stock once. A blocked serving leaves its ingredients available for the next order.",
+          ),
+          replayList(r),
+          link("Prep", "Try different portions"),
+        ),
+      ),
+    )
+  );
+}
+function priorityItem() {
+  return (
+    D.stock
+      .filter((x) => x.rate && x.cover < leadDays(x))
+      .sort((a, b) => b.plan.active - a.plan.active || byRisk(a, b))[0] ||
+    shopping()[0] ||
+    D.stock[0]
   );
 }
 function stockPage() {
+  const r = replayFor(0),
+    blocked = r.rows
+      .filter((t) => t.missing.size)
+      .sort((a, b) => b.risk - a.risk)[0],
+    atRisk = D.stock.filter((x) => x.rate && x.cover < leadDays(x)),
+    idle = D.stock.filter((x) => !x.rate && x.qty > 0),
+    focus = priorityItem(),
+    a = D.days.slice(-7),
+    used = sum(
+      D.ingredient_handovers.filter((t) => batchDates[t.batch_id] >= a[0].day),
+      "issued_food_kes",
+    );
+  const trend = D.forecast.map(
+    (d, i) => D.stock.filter((x) => x.rate && x.cover <= i).length,
+  );
   return (
-    lead("Stock", "30 Oct 2026 · Closing counts") +
-    chips(
-      go("Outlook", "Stock forecast"),
-      go("Prep", "Prep list"),
-      go("Orders", "Reorder list"),
-      go("Handovers"),
-      go("Usage", "Usage trends"),
-      go("Waste"),
-      go("Checks", "Count checks"),
-      go("Targets", "Par levels"),
+    lead(
+      "Stock",
+      "30 Oct 2026 · After close",
+      btn("go", "Levels", "All " + D.stock.length + " counts →", "link"),
     ) +
-    wrap("overviewGap")(stockOverview()) +
-    wrap("grid stockGrid")(
-      box(
-        title(
-          ["Top up", "All", "No usage"].includes(filter)
-            ? "Stock levels"
-            : filter + " · Stock levels",
+    wrap("stockStory")(
+      wrap("stockLead")(
+        wrap("scenario")(
+          tag("If last Saturday repeats"),
+          "<h2><strong>" +
+            r.served +
+            "</strong> of " +
+            r.portions +
+            " portions covered*</h2>",
+          replayBar(r),
+          blocked
+            ? '<div class="blockedDish"><b>' +
+                M[blocked.sku].offering +
+                "</b>" +
+                Array.from(blocked.missing, (id) => {
+                  const g = r.gaps.find((g) => g.id === id);
+                  return row(
+                    S[id].ingredient,
+                    fmt(g.gap) + " " + S[id].recipe_unit + " short ›",
+                    "",
+                    "",
+                    "down",
+                    attr("item", id),
+                  );
+                }).join("") +
+                "</div>"
+            : p("The recorded orders fit the tracked count."),
+          btn("go", "Replay", "Test a top-up →", "primary"),
+          replayCaveat(r),
         ),
+        wrap("stockForecast")(
+          tag("Next seven days"),
+          title(atRisk.length + " ingredients may run short before delivery"),
+          p(
+            "Based on historical order-to-receipt times. Arrival dates are unconfirmed.",
+          ),
+          '<div class="miniCover">' +
+            trend
+              .map((v, i) =>
+                btn(
+                  "coverday",
+                  i,
+                  "<b>" +
+                    v +
+                    '</b><svg viewBox="0 0 30 80" preserveAspectRatio="none"><rect y="' +
+                    (80 - (78 * v) / (trend[6] || 1)) +
+                    '" width="30" height="' +
+                    (78 * v) / (trend[6] || 1) +
+                    '" rx="4"/></svg><small>' +
+                    D.forecast[i].day.slice(0, 3) +
+                    "</small>",
+                ),
+              )
+              .join("") +
+            "</div>",
+          p("Bars count shortages by day if nothing arrives."),
+          link("Outlook", "Simulate a delay"),
+        ),
+      ),
+      wrap("stockMetrics")(
+        btn(
+          "topups",
+          "1",
+          tag("Stock value") +
+            "<b>" +
+            kes(sum(D.stock, "worth")) +
+            "</b><small>" +
+            shopping().length +
+            " items due for top-up ›</small>",
+        ),
+        btn(
+          "idle",
+          "1",
+          tag("No use in 30 days") +
+            "<b>" +
+            kes(sum(idle, "worth")) +
+            "</b><small>" +
+            idle.length +
+            " items still on hand ›</small>",
+        ),
+        btn(
+          "go",
+          "Usage",
+          tag("Sent to kitchen · 7d") +
+            "<b>" +
+            kes(used) +
+            "</b><small>See what changed ›</small>",
+        ),
+        btn(
+          "go",
+          "Waste",
+          tag("Waste · 7d") +
+            "<b>" +
+            kes(sum(a, "waste") + sum(a, "spoil")) +
+            "</b><small>Discards and spoilage ›</small>",
+        ),
+      ),
+      grid(
+        box(
+          tag("Before service"),
+          title(focus.ingredient),
+          p(
+            "Used on " +
+              focus.plan.active +
+              " of the last 30 days. " +
+              fmt(focus.qty) +
+              " " +
+              focus.recipe_unit +
+              " left against " +
+              fmt(projected(focus, leadDays(focus))) +
+              " " +
+              focus.recipe_unit +
+              " expected over " +
+              leadDays(focus) +
+              " days.",
+          ),
+          btn("item", focus.item_id, "Trace use and dish impact →", "link"),
+          '<div id="stockIdea"></div>',
+        ),
+        box(
+          title("Run the shift"),
+          jump("Prep", "Plan portions", "Check shared ingredients"),
+          jump("Handovers", "Review kitchen handovers"),
+          jump("Orders", "Build the reorder list"),
+          jump("Targets", "Set stock targets"),
+          jump("Checks", "Reconcile counts"),
+        ),
+      ),
+    )
+  );
+}
+let batchDates;
+function levelsPage() {
+  return (
+    lead(
+      "Stock levels",
+      "30 Oct · Search across all ingredients and suppliers",
+    ) +
+    pad(
+      stockOverview(),
+      box(
         chips(
-          ...["Top up", "All", "No usage"].map((x) =>
+          ...["Top up", "All", "Idle", "No usage"].map((x) =>
             btn("filter", x, x, filter === x ? "active" : ""),
           ),
         ),
         search("Search all ingredients or suppliers"),
       ),
-      stack(
-        storeGuide(),
-        box(
-          title("Follow the stock"),
-          jump(
-            "Prep",
-            "What can we serve?",
-            "Combine dishes and check raw quantities",
+    )
+  );
+}
+function flowFor(id) {
+  const x = S[id],
+    u = " " + x.recipe_unit,
+    dates = D.days.slice(-14).map((d) => d.day),
+    batches = index(D.production_batches, "batch_id"),
+    moves = D.ingredient_handovers
+      .filter(
+        (t) => t.ingredient_id === id && dates.includes(batchDates[t.batch_id]),
+      )
+      .map((t) => ({
+        ...t,
+        ...{ date: batchDates[t.batch_id], sku: batches[t.batch_id].sku },
+      })),
+    amounts = dates.map((d) =>
+      sum(
+        moves.filter((t) => t.date === d),
+        "raw_issued_qty",
+      ),
+    ),
+    max = Math.max(...amounts, 1),
+    drivers = Object.entries(group(moves, "sku"))
+      .map(([sku, rows]) => {
+        const prev = sum(
+            rows.filter((t) => t.date < dates[7]),
+            "raw_issued_qty",
           ),
-          jump("Handovers", "Store to kitchen", "Issued, trimmed and received"),
-          jump("Usage", "What changed this week?"),
-          jump("Suppliers", "Supplier prices and deliveries"),
-          jump(
-            "Targets",
-            "Adjust stock targets",
-            prefs.buffer + " spare days by default",
+          now = sum(
+            rows.filter((t) => t.date >= dates[7]),
+            "raw_issued_qty",
+          );
+        return { sku, prev, now, delta: now - prev };
+      })
+      .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+  const total = sum(drivers, "delta"),
+    lead = drivers.find((t) => t.delta * total > 0);
+  return box(
+    tag("Kitchen use · Before trim"),
+    title(fmt(x.plan.previous) + " → " + fmt(x.plan.issued) + u),
+    '<div class="usageBars">' +
+      amounts
+        .map((q, i) =>
+          btn(
+            "issueday",
+            i,
+            '<svg viewBox="0 0 18 76" preserveAspectRatio="none"><rect y="' +
+              (76 - (75 * q) / max) +
+              '" height="' +
+              (75 * q) / max +
+              '" width="18" rx="2"/></svg><small>' +
+              dates[i].slice(-2) +
+              "</small>",
+            i >= 7 ? "current" : "",
           ),
+        )
+        .join("") +
+      "</div>",
+    wrap("flex")("<small>17–23 Oct</small>", "<small>24–30 Oct</small>"),
+    p(
+      lead
+        ? M[lead.sku].offering +
+            " had the largest " +
+            (total > 0 ? "increase" : "decrease") +
+            " in use, " +
+            fmt(Math.abs(lead.delta)) +
+            u +
+            "."
+        : drivers.length
+          ? "Total use was unchanged."
+          : "No kitchen issues over these two weeks.",
+    ),
+    drivers
+      .map((t) =>
+        row(
+          M[t.sku].offering,
+          fmt(t.now) + u,
+          "Previous week " + fmt(t.prev) + u,
+          (t.delta > 0 ? "+" : "") + fmt(t.delta) + u + " ›",
+          "",
+          attr("sku", t.sku),
         ),
+      )
+      .join(""),
+    details(
+      "What left the store? · 14 days",
+      row(
+        "Issued",
+        fmt(sum(moves, "raw_issued_qty")) + u,
+        "Kitchen cost",
+        kes(sum(moves, "issued_food_kes")),
+      ) +
+        row(
+          "Received after trim",
+          fmt(sum(moves, "received_by_station_qty")) + u,
+          "Trim",
+          fmt(sum(moves, "prep_trim_qty")) + u,
+        ) +
+        row(
+          "Spoilage",
+          fmt(
+            sum(
+              x.losses.filter((l) => l.day >= dates[0]),
+              "qty",
+            ),
+          ) + u,
+          "Excluded from demand",
+        ),
+    ),
+    link("Handovers", "Open handovers"),
+  );
+}
+function dishLimits(id) {
+  const dishes = D.menu
+    .filter((m) => recipeMap[m.sku]?.some((r) => r.ingredient_id === id))
+    .sort((a, b) => b.sold - a.sold);
+  return box(
+    tag("Dish capacity"),
+    title("What can we serve?"),
+    p(
+      "Each recipe starts with the full count. Limits exclude uncounted ingredients. Use Prep to combine dishes.",
+    ),
+    ...dishes.map((m) => {
+      const parts = recipeMap[m.sku],
+        checked = parts
+          .filter(
+            (r) =>
+              S[r.ingredient_id]?.recipe_unit === r.unit &&
+              +r.standard_raw_qty > 0,
+          )
+          .map((r) => ({
+            k: r.ingredient_id,
+            n: Math.floor(prepAvailable(S[r.ingredient_id],1) / r.standard_raw_qty),
+          }))
+          .sort((a, b) => a.n - b.n);
+      const first = checked[0],
+        own = checked.find((t) => t.k === id);
+      if (!own) return row(m.offering, "Check units");
+      return row(
+        m.offering,
+        first.n + " portions",
+        own.n +
+          " from " +
+          S[id].ingredient +
+          " alone · " +
+          m.sold +
+          " sold in 60 days",
+        (first.n ? "Limited by " : "Short of ") +
+          checked
+            .filter((t) => t.n === first.n)
+            .map((t) => S[t.k].ingredient)
+            .join(", ") +
+          " ›",
+        first.n ? "up" : "down",
+        attr("sku", m.sku),
+      );
+    }),
+    link("Prep", "Combine dishes"),
+  );
+}
+function ingredientPage() {
+  const x = S[focusItem] || priorityItem(),
+    id = x.item_id,
+    u = " " + x.recipe_unit,
+    gap = projected(x, leadDays(x)) - usableThrough(x,leadDays(x)),
+    days = D.days.slice(-30).map((d) => d.day),
+    byDay = days.map((d) =>
+      sum(
+        D.ingredient_handovers.filter(
+          (t) => t.ingredient_id === id && batchDates[t.batch_id] === d,
+        ),
+        "raw_issued_qty",
+      ),
+    ),
+    windows = byDay
+      .slice(x.cycle - 1)
+      .map((_, i) => byDay.slice(i, i + x.cycle).reduce((a, b) => a + b, 0)),
+    exceeded = windows.filter((n) => n > x.qty + 1e-8).length;
+  return (
+    lead(
+      x.ingredient,
+      x.supplier + " · 30 Oct close",
+      btn("go", "Levels", "All counts →", "link"),
+    ) +
+    pad(
+      hero(
+        tag("On hand · " + kes(x.worth)),
+        title(fmt(x.qty) + u + " left"),
+        bar(x.qty, Math.max(target(x), x.qty, 1)),
+        wrap("flex")(
+          "<small>Target " + fmt(target(x)) + u + "</small>",
+          "<small>" + x.cycle + "-day supplier cycle</small>",
+        ),
+        p(
+          (gap > 0
+            ? "Expect a gap of " +
+              fmt(gap) +
+              u +
+              " before estimated arrival. Confirm the next drop and check planned portions."
+            : x.rate
+              ? "Expected use fits the current count through estimated arrival."
+              : "No recorded kitchen use in 30 days. Check upcoming orders before buying.") +
+            " In " +
+            exceeded +
+            " of the last " +
+            windows.length +
+            " overlapping " +
+            x.cycle +
+            "-day periods, the kitchen used more than you have now.",
+        ),
+        chips(
+          go("Prep", "Check portions"),
+          go("Orders", "Reorder list"),
+          go("Outlook", "Test a delay"),
+        ),
+      ),
+      grid(
+        stack(flowFor(id), dishLimits(id)),
+        box(title("Target and purchase size"), stockDetail(id)),
       ),
     )
   );
@@ -685,11 +1270,9 @@ function stockDetail(id) {
     ? Math.ceil(short / (x.base_per_buy_unit * step) - 1e-9) * step
     : short / x.base_per_buy_unit;
   return (
-    tag(x.supplier) +
-    title(x.ingredient) +
     stockInputs(x) +
-    p(x.lead_orders ? "Median arrival in " + x.lead + " day(s) across " + x.lead_orders + " supplier orders. Deliveries normally run every " + x.cycle + " days." : "No order history. Using delivery frequency as an estimate.") +
-    supplyNote(x, view === "Outlook" ? delayDays : 0) +
+    p(x.lead_orders ? "Median arrival in " + x.lead + " day(s) across " + x.lead_orders + " supplier orders. Delivery cycle · " + x.cycle + " days." : "No order history. Using delivery frequency as an estimate.") +
+    supplyNote(x) +
     row(
       "Expected per day",
       fmt(x.rate) + u,
@@ -729,7 +1312,6 @@ function stockDetail(id) {
     '"></label>' +
     chips(btn("set", id, "Save target"), btn("auto", id, "Use suggestion")) +
     p("Changes only affect this browser.") +
-    plateImpact(x) +
     details(
       "Which dishes used it? · 60 days",
       Object.entries(
@@ -833,7 +1415,7 @@ function prepCheck() {
   }
   if (!total)
     return p("Choose portions to compare the whole list with the store count.");
-  const available = (id) => Math.max(0, counted(S[id]) - sum(lots(S[id]).filter(e => dayOffset(e) <= prepDay + 1),"qty"));
+  const available = id => prepAvailable(S[id], prepDay+1);
   const list = Object.entries(needs).sort(
       ([a, q], [b, v]) => Number(v > available(b)) - Number(q > available(a)),
     ),
@@ -882,7 +1464,7 @@ function plateCheck(k) {
       .filter((r) => S[r.ingredient_id]?.recipe_unit === r.unit)
       .map((r) => ({
         name: S[r.ingredient_id].ingredient,
-        n: Math.floor(S[r.ingredient_id].qty / r.standard_raw_qty),
+        n: Math.floor(prepAvailable(S[r.ingredient_id],1) / r.standard_raw_qty),
       }))
       .sort((a, b) => a.n - b.n)[0];
   return !limited
@@ -1060,6 +1642,23 @@ function handovers() {
   );
   return (
     lead("Kitchen handovers", "Select a day to follow stock into each batch.") +
+    stats(
+      card(
+        "Served",
+        fmt(sum(a, "paid_units") + sum(a, "free_units")),
+        sum(a, "free_units") + " free portions",
+      ),
+      card(
+        "Staff meals",
+        fmt(sum(a, "staff_units")),
+        kes(sum(a, "staff_food_kes")),
+      ),
+      card(
+        "Discarded",
+        fmt(sum(a, "discarded_units")),
+        kes(sum(a, "discard_food_kes")),
+      ),
+    ) +
     box(
       row(
         a.length + " batches",
@@ -1379,6 +1978,9 @@ const toolNames = {
   Home: "Home",
   Money: "Money",
   Stock: "Stock",
+  Levels: "Stock levels",
+  Replay: "Service replay",
+  Ingredient: "Ingredient details",
   Outlook: "Stock forecast",
   Prep: "Kitchen prep",
   Sales: "Sales & tickets",
@@ -1459,9 +2061,7 @@ function shortage() {
       const packs = Math.ceil(
         (purchaseGap(x)) / x.base_per_buy_unit / step - 1e-9,
       );
-      const last = D.receiving
-        .filter((r) => r.ingredient_id === x.item_id)
-        .at(-1);
+      const last = latestPrice(x.item_id);
       return {
         ...x,
         step,
@@ -1979,6 +2579,7 @@ const spans = {
   day: "Daily",
   week: "Weekly",
   month: "Monthly",
+  7: "7 days",
   30: "30 days",
   60: "60 days",
   year: "Yearly",
@@ -1987,7 +2588,7 @@ function financePeriod(mode = spanMode, end = anchorDay) {
   const d = D.days[end].day;
   let start = end,
     stop = end;
-  if (mode === "30" || mode === "60")
+  if (mode === "7" || mode === "30" || mode === "60")
     start = Math.max(0, end - Number(mode) + 1);
   else if (mode === "week") {
     const mon = end - ((new Date(d + "T12:00Z").getUTCDay() + 6) % 7);
@@ -2028,7 +2629,7 @@ function dateTools(a) {
     "</button>";
   return (
     wrap("intervals")(
-      ...["day", "week", "month", "30", "60", "year"].map((k) =>
+      ...["day", "week", "month", "7", "30", "60", "year"].map((k) =>
         btn("spanmode", k, spans[k], spanMode === k ? "chosen" : ""),
       ),
     ) +
@@ -3023,33 +3624,6 @@ function parExample(n) {
         )
     : "";
 }
-function plateImpact(x) {
-  const recipes = D.recipes.filter(
-    (r) =>
-      r.ingredient_id === x.item_id &&
-      +r.standard_raw_qty > 0 &&
-      r.unit === x.recipe_unit,
-  );
-  if (!recipes.length) return "";
-  return details(
-    "Dishes depending on this item · " + recipes.length,
-    p(
-      "Maximum whole servings from this ingredient alone. Other ingredients and shared demand can lower the number.",
-    ) +
-      recipes
-        .map((r) =>
-          row(
-            M[r.sku].offering,
-            Math.floor(x.qty / r.standard_raw_qty) + " servings",
-            fmt(r.standard_raw_qty) + " " + r.unit + " per order",
-            "Check recipe ›",
-            "",
-            attr("sku", r.sku),
-          ),
-        )
-        .join(""),
-  );
-}
 const askButton = (k) => btn("explain", k, "Ask OS →", "link explain");
 function explanation(k) {
   const a = moneyDates(),
@@ -3526,44 +4100,68 @@ function priceTrends() {
   );
 }
 function orderList() {
-  const groups = group(shopping(), "supplier");
+  const items = shopping().map((x) => {
+    const step = +x.order_increment || 1 / x.base_per_buy_unit,
+      buy =
+        Math.ceil((purchaseGap(x)) / x.base_per_buy_unit / step - 1e-9) *
+        step;
+    return { ...x, buy, cost: restockPrice({ id: x.item_id, buy }) };
+  });
+  const spend = (a) =>
+    a.some((x) => x.cost === null) ? "Check prices" : kes(sum(a, "cost"));
+  const groups = group(items, "supplier");
   return (
-    sub(
-      "Reorder list",
-      "Usable stock and confirmed arrivals reduce the order before pack rounding.",
-    ) +
+    sub("Reorder list", "30 Oct · Usable stock and confirmed arrivals deducted before pack rounding") +
     pad(
+      hero(
+        tag("To reach your targets"),
+        title(spend(items)),
+        p(
+          items.length +
+            " ingredients across " +
+            Object.keys(groups).length +
+            " suppliers. Pack sizes can leave extra stock.",
+        ),
+        ...[
+          ["Out", "Empty"],
+          ["Before delivery", "May run short before delivery"],
+          ["Buffer", "Below the buffer"],
+          ["Check usage", "Check demand"],
+        ].map(([key, label]) => {
+          const part = items.filter((x) => stockRisk(x) === key);
+          return part.length
+            ? row(label, spend(part), part.length + " ingredients")
+            : "";
+        }),
+        link("Targets", "Adjust your buffer"),
+      ),
       shortage().length ? urgent() : "",
       ...Object.entries(groups).map(([supplier, xs]) =>
         box(
-          title(supplier),
+          wrap("flex")(title(supplier), "<b>" + spend(xs) + "</b>"),
           xs
-            .map((x) => {
-              let pack = +x.order_increment || 1 / x.base_per_buy_unit,
-                n =
-                  Math.ceil(
-                    (purchaseGap(x)) / x.base_per_buy_unit / pack - 1e-9,
-                  ) * pack,
-                latest = D.receiving
-                  .filter((r) => r.ingredient_id === x.item_id)
-                  .at(-1);
-              return row(
+            .map((x) =>
+              row(
                 x.ingredient,
-                fmt(n) + " " + x.buy_unit,
-                fmt(purchaseGap(x)) + " " + x.recipe_unit + " needed before rounding",
-                latest
-                  ? kes(n * latest.supplier_price_kes) + " estimated"
-                  : "Price unavailable",
-                "up",
+                fmt(x.buy, 4) + " " + x.buy_unit,
+                fmt(x.qty) +
+                  " of " +
+                  fmt(target(x)) +
+                  " " +
+                  x.recipe_unit +
+                  " · " +
+                  stockRisk(x),
+                spend([x]) + " ›",
+                x.qty ? "" : "down",
                 attr("item", x.item_id),
-              );
-            })
+              ),
+            )
             .join(""),
         ),
       ),
       box(
         p(
-          "Estimates use the last purchase price. No supplier will receive an order.",
+          "The empty-item draft is included in the suggested quantities above. Saving it sends no orders.",
         ),
         link("Approvals", "Review decisions"),
       ),
@@ -3652,59 +4250,85 @@ function checks() {
     )
   );
 }
+let useDays = 7;
 function usage() {
-  const dates = index(D.production_batches, "batch_id");
-  const a = group(
-    D.ingredient_handovers.filter((x) => x.raw_issued_qty !== ""),
-    "ingredient_id",
-  );
-  let records = Object.entries(a)
-    .map(([k, v]) => {
-      let total = (cut) =>
-          sum(
-            v.filter(
-              (x) =>
-                dates[x.batch_id].service_date >= cut[0] &&
-                dates[x.batch_id].service_date <= cut[1],
-            ),
-            "raw_issued_qty",
-          ),
-        last = total(["2026-10-24", "2026-10-30"]),
-        prev = total(["2026-10-17", "2026-10-23"]);
-      return {
-        k,
-        last,
-        prev,
-        cost: sum(
-          v.filter((x) => dates[x.batch_id].service_date >= "2026-10-24"),
-          "issued_food_kes",
-        ),
-      };
-    })
-    .filter((x) => x.last || x.prev)
-    .sort((a, b) => b.cost - a.cost);
+  const last = D.days.slice(-useDays),
+    prev = D.days.slice(-2 * useDays, -useDays),
+    rows = D.ingredient_handovers.filter(
+      (t) =>
+        S[t.ingredient_id] &&
+        +t.raw_issued_qty > 0 &&
+        batchDates[t.batch_id] >= prev[0].day,
+    ),
+    items = Object.entries(group(rows, "ingredient_id"))
+      .map(([id, a]) => {
+        const recent = a.filter((t) => batchDates[t.batch_id] >= last[0].day),
+          earlier = a.filter((t) => batchDates[t.batch_id] < last[0].day);
+        return {
+          id,
+          now: sum(recent, "raw_issued_qty"),
+          prior: sum(earlier, "raw_issued_qty"),
+          cost: sum(recent, "issued_food_kes"),
+          before: sum(earlier, "issued_food_kes"),
+        };
+      })
+      .sort((a, b) => b.cost - a.cost);
+  const now = sum(items, "cost"),
+    prior = sum(items, "before"),
+    delta = now - prior;
   return (
-    sub(
-      "Ingredient use",
-      "17–23 Oct compared with 24–30 Oct · Kitchen issues before trim",
-    ) +
-    box(
-      title("Highest spend first"),
-      p(
-        "Kitchen issues before trim. Tap an ingredient to compare demand, supplier timing and dishes.",
+    lead("Kitchen use", dateCaption(last) + " vs " + dateCaption(prev)) +
+    chips(
+      ...[1, 7, 14, 30].map((n) =>
+        btn(
+          "usedays",
+          n,
+          n === 1 ? "Last day" : n + " days",
+          useDays === n ? "active" : "",
+        ),
       ),
-      records
-        .map(({ k, last, prev, cost }) =>
-          row(
-            I[k].ingredient,
-            prev ? (last > prev ? "+" : "") + pct(last / prev - 1) : "New use",
-            fmt(prev) + " → " + fmt(last) + " " + I[k].recipe_unit,
-            kes(cost),
-            last > prev ? "down" : "",
-            attr("item", k),
+    ) +
+    pad(
+      hero(
+        tag("Raw ingredients sent to prep"),
+        title(kes(now)),
+        p(
+          kes(Math.abs(delta)) +
+            (delta < 0 ? " less" : " more") +
+            " than the prior period. This includes trim. Spoilage stays in Waste.",
+        ),
+        ...items
+          .slice(0, 4)
+          .map((x) =>
+            btn(
+              "item",
+              x.id,
+              wrap("flex")(
+                "<b>" + S[x.id].ingredient + "</b>",
+                kes(x.cost) + " ›",
+              ) + bar(x.cost, items[0].cost || 1),
+              "inventoryLine",
+            ),
           ),
-        )
-        .join(""),
+      ),
+      box(
+        title("Which quantities changed?"),
+        p(
+          "Previous → current · Select an ingredient for its two-week dish breakdown.",
+        ),
+        ...items.map((x) =>
+          row(
+            S[x.id].ingredient,
+            x.prior
+              ? (x.now > x.prior ? "+" : "") + pct(x.now / x.prior - 1)
+              : "New use",
+            fmt(x.prior) + " → " + fmt(x.now) + " " + S[x.id].recipe_unit,
+            kes(x.cost) + " ›",
+            "",
+            attr("item", x.id),
+          ),
+        ),
+      ),
     )
   );
 }
@@ -4100,7 +4724,7 @@ function preferences() {
           jump(
             "Stock",
             "4 · Choose a stock target",
-            "Search papaya and compare current stock to delivery needs.",
+            "Open Stock levels and search papaya to check delivery needs.",
           ) +
           jump("Reports", "5 · Export a report"),
       );
@@ -4203,6 +4827,21 @@ function askRecords(q) {
       )
       .sort((a, b) => b[k].length - a[k].length);
   if (!s) return "";
+  if (
+    /serve|sales at risk|short.*dish|blocked dish/.test(s) &&
+    /saturday|last shift|stock|at risk|blocked|tomorrow/.test(s)
+  ) {
+    const test = replayFor(0);
+    return (
+      title(test.served + " of " + test.portions + " portions covered*") +
+      p(
+        kes(test.risk) +
+          " in orders would be at risk if last Saturday repeated.",
+      ) +
+      replayCaveat(test) +
+      link("Replay", "Check each ticket")
+    );
+  }
   const ingredient =
     hits(D.stock, "ingredient").find(
       (x) =>
@@ -4331,8 +4970,14 @@ function askRecords(q) {
 }
 function selectView(name, back = false) {
   if (!Object.hasOwn(toolNames, name)) return;
-  if (!back && view !== name)
-    history.pushState({ page: name }, "", "#" + encodeURIComponent(name));
+  if (!back && (view !== name || name === "Ingredient"))
+    history.pushState(
+      { page: name },
+      "",
+      "#" +
+        encodeURIComponent(name) +
+        (name === "Ingredient" ? "/" + encodeURIComponent(focusItem) : ""),
+    );
   if (name === "Home") selectedDay = 59;
   if (name !== "Reports") periodOverride = null;
 
@@ -4351,7 +4996,10 @@ function selectView(name, back = false) {
     day = 59;
     period = 0;
   }
-  if (name === "Stock") filter = "Top up";
+  if (name === "Stock") {
+    filter = "Top up";
+    stockQuery = "";
+  }
   if (name === "Cash" && view !== "Ask OS") scope = 59;
   view = name;
   render();
@@ -4530,6 +5178,9 @@ function ownerRender() {
     Dish: dishPage,
     Statement: money,
     Stock: stockPage,
+    Levels: levelsPage,
+    Replay: replayPage,
+    Ingredient: ingredientPage,
     Outlook: stockOutlook,
     More: moreHub,
     Settings: settingsHub,
@@ -4563,6 +5214,9 @@ function ownerRender() {
       "Cash",
     ],
     stockViews = [
+      "Levels",
+      "Replay",
+      "Ingredient",
       "Outlook",
       "Orders",
       "Checks",
@@ -4677,7 +5331,10 @@ function render() {
       : btn("go", parent, "‹ " + parent, "back")) + content;
   planSummary();
   showCloud();
-  if ($("#query")) matches();
+  if ($("#query")) {
+    $("#query").value = stockQuery;
+    matches();
+  }
   if (view === "Dish") priceCheck();
 }
 function openPane(html) {
@@ -4714,7 +5371,10 @@ document.oninput = (e) => {
     $("#portionList").innerHTML = portionCheck(e.target.valueAsNumber);
   if (e.target.id === "lookup") lookup(e.target.value);
   if (e.target.dataset.pack != null) draftTotal();
-  if (e.target.id === "query") matches();
+  if (e.target.id === "query") {
+    stockQuery = e.target.value;
+    matches();
+  }
   if (e.target.id === "price") priceCheck();
   if (e.target.id === "balance") {
     let n = +e.target.value - sum(bills(), "open_payable_kes");
@@ -4747,7 +5407,68 @@ document.onclick = (e) => {
   if (!b) return;
   let d = b.dataset;
   if (moneyClick(d)) return;
+  if (d.replay != null) {
+    replayIndex = +d.replay;
+    stagedPacks.clear();
+    render();
+    return;
+  }
+  if (d.togglepack || d.packset) {
+    if (d.togglepack) {
+      if (stagedPacks.has(d.togglepack)) stagedPacks.delete(d.togglepack);
+      else stagedPacks.add(d.togglepack);
+    } else
+      stagedPacks = new Set(
+        d.packset === "all" ? replayFor(replayIndex).gaps.map((g) => g.id) : [],
+      );
+    render();
+    return;
+  }
+  if (d.issueday != null) {
+    selectView("Handovers");
+    day = D.days.length - 14 + Number(d.issueday);
+    render();
+    return;
+  }
+  if (d.go === "Levels") {
+    filter = view === "Stock" ? "All" : "Top up";
+    stockQuery = "";
+  }
+  if (d.topups) {
+    filter = "Top up";
+    stockQuery = "";
+    selectView("Levels");
+    return;
+  }
+  if (d.go === "Replay" && view === "Stock") {
+    replayIndex = 0;
+    stagedPacks.clear();
+  }
+  if (d.go === "Waste" && view === "Stock") {
+    spanMode = "7";
+    anchorDay = 59;
+  }
+  if (d.go === "Usage" && view === "Stock") {
+    useDays = 7;
+  }
+  if (d.usedays) {
+    useDays = Number(d.usedays);
+    render();
+    return;
+  }
+  if (d.idle) {
+    stockQuery = "";
+    filter = "Idle";
+    selectView("Levels");
+    return;
+  }
+  if (d.coverday != null) {
+    supplyDay = +d.coverday;
+    selectView("Outlook");
+    return;
+  }
   if (d.risk) {
+    stockQuery = "";
     filter = d.risk;
     render();
     $("#query").scrollIntoView({ block: "center" });
@@ -4816,7 +5537,10 @@ document.onclick = (e) => {
     return;
   }
   if (d.item) {
-    openPane(stockDetail(d.item));
+    if (Object.hasOwn(S, d.item)) {
+      focusItem = d.item;
+      selectView("Ingredient");
+    }
     return;
   }
   if (d.inspect != null) {
@@ -4883,8 +5607,10 @@ document.onclick = (e) => {
     return;
   }
   if (d.day != null) day = +d.day;
-  else if (d.filter) filter = d.filter;
-  else if (d.ask != null) question = +d.ask;
+  else if (d.filter) {
+    stockQuery = "";
+    filter = d.filter;
+  } else if (d.ask != null) question = +d.ask;
   else return;
   render();
 };
@@ -4899,9 +5625,19 @@ fetch("/aviary/data")
     I = index(D.ingredients, "item_id");
     S = index(D.stock, "item_id");
     refreshBalances();
+    recipeMap = group(D.recipes, "sku");
+    batchDates = Object.fromEntries(
+      D.production_batches.map((b) => [b.batch_id, b.service_date]),
+    );
     const route = () => {
       try {
         const v = decodeURIComponent(location.hash.slice(1));
+        if (v.startsWith("Ingredient/")) {
+          const id = v.slice(11);
+          if (!Object.hasOwn(S, id)) return "Levels";
+          focusItem = id;
+          return "Ingredient";
+        }
         return Object.hasOwn(toolNames, v) ? v : "Home";
       } catch {
         return "Home";

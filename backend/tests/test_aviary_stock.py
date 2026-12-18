@@ -3,7 +3,7 @@ from unittest.mock import patch
 import json
 
 from aviary import creative
-from aviary.stock_plan import apply_plan, choose_method, estimate, need, projection
+from aviary.stock_plan import apply_plan, plan_ingredient, estimate, need, projection
 
 
 class StockTest(TestCase):
@@ -25,9 +25,10 @@ class StockTest(TestCase):
     def test_method_and_sudden_change(self):
         h = [2]*53 + [10]*7
         self.assertEqual(estimate(h, 2, "recent"), 20)
-        self.assertEqual(projection(h, 2, "monthly")["miss"], 8)
-        item = dict(item_id="a", cycle=2, order_increment=0.25, base_per_buy_unit=1000)
-        self.assertEqual(choose_method([item], {"a": h}), "monthly")
+        self.assertEqual(projection(h, 2, "monthly")["miss"], round(96 / 29, 4))
+        item = dict(supplier_id="unknown", cycle=2, qty=0)
+        plan_ingredient(item, h)
+        self.assertEqual(item["plan"]["method"], "recent")
 
     @patch.dict("os.environ", {"OPENROUTER_API_KEY": "example"})
     @patch.object(creative, "_stock_until", 0)
@@ -52,3 +53,18 @@ class StockTest(TestCase):
         self.assertIn(item["ingredient"], result["idea"])
         generate.return_value = "Check planned portions against the remaining stock."
         self.assertEqual(creative._stock_action("example", item)["source"], "model")
+
+    def test_measured_lead_and_fallback(self):
+        item = dict(supplier_id="G", cycle=7, qty=20)
+        plan_ingredient(item, [10]*60)
+        self.assertEqual((item["lead"], item["lead_orders"], item["target"]), (1, 9, 40))
+        item["supplier_id"] = "unknown"
+        plan_ingredient(item, [10]*60)
+        self.assertEqual((item["lead"], item["lead_orders"], item["target"]), (7, 0, 100))
+
+    def test_forecast_per_ingredient(self):
+        item = dict(supplier_id="G", cycle=7, qty=0)
+        plan_ingredient(item, ([1, 1, 1, 1, 15, 1, 1]*9)[:60])
+        self.assertEqual(item["plan"]["method"], "weekday")
+        plan_ingredient(item, [0]*59+[1])
+        self.assertEqual(item["plan"]["method"], "monthly")

@@ -12,7 +12,7 @@ from ai.profit.intelligence import _build_contribution_margins
 from ai.revenue_forecaster import _forecast_next_7
 from models import StockMovementType
 from .prepare import FIELDS
-from .stock_plan import apply_plan, choose_method
+from .stock_plan import plan_ingredient
 
 # Aggregate independently to avoid counting multi-line tickets and batches twice.
 SUMMARY = """
@@ -79,9 +79,8 @@ def inventory(db, anchor):
         )["prediction"]
         x.update(recent_rate=p["daily_usage_recent_7d"], losses=losses[item.id])
         results.append(x)
-    method = choose_method(results, history)
     for x in results:
-        apply_plan(x, history[x["item_id"]], method)
+        plan_ingredient(x, history[x["item_id"]])
     return results
 
 
